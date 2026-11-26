@@ -110,7 +110,11 @@ test("the hook editor splits the script and keeps the rest intact while typing",
   // An unfinished hook must not swallow the rest of the script.
   await hook.fill("Neuer Hook ohne Punkt");
   await expect(rest).toHaveValue("Plane dein Risiko vor jedem Trade.");
-  await expect(page.getByText("End the hook with . ! or ?")).toBeVisible();
+  // The hook is saved with the script (hookDe), so it no longer has to end with . ! or ?: no warning.
+  await expect(page.getByText("End the hook with . ! or ?")).toHaveCount(0);
+  await expect(page.getByText("right after the last word of the hook")).toBeVisible();
+  await expect(page.getByText("All changes saved")).toBeVisible({ timeout: 5000 });
+  expect(api.calls.filter((c) => c.method === "PUT").at(-1)?.body).toMatchObject({ scriptDe: "Neuer Hook ohne Punkt Plane dein Risiko vor jedem Trade.", hookDe: "Neuer Hook ohne Punkt" });
   // Structure is a read-only check: Hook and Body are exactly the two boxes above, even mid-edit.
   const structure = page.getByRole("list").filter({ hasText: "Hook" }).last();
   await expect(structure.getByText("Neuer Hook ohne Punkt")).toBeVisible();
