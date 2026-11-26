@@ -161,6 +161,7 @@ export const api = {
     request<{ generated: Array<{ file: string; id: string; angle: string; hookConcepts: string[]; usedPatternIds: string[] }> }>("/api/performance/briefings", { json: body }),
   suggestionAction: (id: string, action: "accept" | "dismiss" | "reopen") => request<{ ok: true }>(`/api/performance/suggestions/${enc(id)}/${action}`, { json: {} }),
   togglePattern: (id: string, disabled: boolean) => request<{ ok: true; disabled: boolean }>(`/api/performance/patterns/${enc(id)}/toggle`, { json: { disabled } }),
+  snoozeAction: (id: string, days = 7) => request<{ ok: true; until: string }>(`/api/performance/actions/${enc(id)}/snooze`, { json: { days } }),
   adBrief: (adId: string, fix?: DiagnosisFix) => request<{ brief: string }>(`/api/performance/ads/${enc(adId)}/brief${fix ? `?fix=${fix}` : ""}`),
   teardown: (adId: string) => request<Teardown>(`/api/performance/ads/${enc(adId)}/teardown`),
   runTeardowns: (adIds?: string[]) => request<TeardownReport>("/api/performance/teardowns/run", { json: adIds ? { adIds } : {} }),

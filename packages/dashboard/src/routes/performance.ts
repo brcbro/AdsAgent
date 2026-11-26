@@ -5,7 +5,7 @@ import { ADS_DIR, REPO_ROOT } from "@ai-ads/core";
 import {
   COMPETITORS_DIR, CREATIVES_DIR, ENV_CONNECTION_ID, GoogleAdsAdapter, INBOX_DIR, MetaAdapter, PerformanceStore, googleConfigFromEnv, loadKbForPrompt,
   evaluateOutcomes, metaAdapters, metaConfigFor, metaConnections, normalizationReport, normalizeConnectionInput, projectSuggestionsFor, redactConnection,
-  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks, diagnoseAll, briefFromAd,
+  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks, diagnoseAll, briefFromAd, todayActions, changesSince, deliveryStoppedOn,
   type AdDiagnosis, type AdScore, type DiagnosisFix, type MetaConnectionInput, type PlatformAd, type SuggestionKind, type SyncReport, type TeardownReport,
 } from "@ai-ads/performance";
 import { generateAndSaveBriefings, listKbBriefings } from "../../../pipeline/src/briefings-from-kb.js";
@@ -132,6 +132,18 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
     const adsById = new Map(ads.map((a) => [a.id, a]));
     const scores = store.scores();
     const diagnoses = diagnoseAll(scores, ads);
+    const latestMetricDate = store.latestMetricDate();
+    const accountSuggestionList = store.suggestions({ projectId: null, kind: ["ad_to_scale", "ad_to_kill", "refresh_hook"] });
+    const accounts = store.accounts();
+    const lastSyncAt = accounts.map((a) => a.lastSyncAt).filter((x): x is string => !!x).sort().at(-1);
+    const nowIso = new Date().toISOString();
+    const today = todayActions({
+      scores, ads, accounts, diagnoses, suggestions: accountSuggestionList, teardowns: store.teardowns(),
+      activity: store.spendActivity(latestMetricDate), latestMetricDate, snoozed: store.snoozedActions(), llmConfigured: llmConfigured(), lastSyncAt, now: nowIso,
+    });
+    // Actions the user took (accepted suggestions), newest first, with their measured outcome.
+    const doneActions = store.suggestions({ projectId: null, status: ["accepted"] })
+      .sort((a, b) => (b.acceptedAt ?? b.createdAt).localeCompare(a.acceptedAt ?? a.createdAt)).slice(0, 8);
     const leaderboard: LeaderboardRow[] = scores.flatMap((s) => {
       const ad = adsById.get(s.adId);
       return ad ? [{ ...s, ad, projectTitle: ad.projectId ? titles.get(ad.projectId) : undefined, diagnosis: diagnoses.get(s.adId) }] : [];
@@ -139,11 +151,15 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
     let inboxFiles: string[] = [];
     try { inboxFiles = fs.readdirSync(INBOX_DIR).filter((f) => /\.(csv|tsv)$/i.test(f)); } catch { /* inbox not created yet */ }
     res.json({
-      accounts: store.accounts(),
+      accounts,
       leaderboard,
       imports: store.imports(),
       inbox: { dir: path.relative(REPO_ROOT, INBOX_DIR).replace(/\\/g, "/"), files: inboxFiles },
-      latestMetricDate: store.latestMetricDate(),
+      latestMetricDate,
+      today,
+      deliveryStoppedOn: deliveryStoppedOn(latestMetricDate, lastSyncAt, nowIso),
+      changes: changesSince(store.scoreHistory(), ads),
+      doneActions,
       projects: [...titles.entries()].map(([id, title]) => ({ id, title })),
       syncing: !!current,
       meta: metaOverview(),
@@ -175,6 +191,14 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
       patternsUpdatedAt: store.setting("patternsUpdatedAt"),
       openSuggestions: store.suggestions({ projectId: null, status: ["open"] }).length,
     });
+  });
+
+  /** Hides a "Do this today" card for `days` days (default 7). */
+  app.post("/api/performance/actions/:id/snooze", (req, res) => {
+    const days = Math.min(90, Math.max(1, Number(req.body?.days) || 7));
+    const until = new Date(Date.now() + days * 86_400_000).toISOString();
+    store.snoozeAction(req.params.id, until);
+    res.json({ ok: true, until });
   });
 
   app.get("/api/performance/patterns", (_req, res) => {

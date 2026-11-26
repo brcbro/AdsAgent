@@ -18,6 +18,7 @@ export interface AdPlatformAdapter {
 import { computeScores } from "./score.js";
 import { evaluateOutcomes } from "./outcomes.js";
 import { accountSuggestions } from "./suggest.js";
+import { rotateHistory, snapshotScores } from "./changes.js";
 import type { PerformanceStore } from "./store.js";
 import type { PlatformAd, ScoreThresholds, ScoreWeights } from "./types.js";
 
@@ -184,8 +185,10 @@ export function rescore(store: PerformanceStore, opts: SyncOptions = {}): Pick<S
   }
   const now = new Date().toISOString();
   const until = opts.until ?? store.latestMetricDate() ?? now.slice(0, 10);
-  const scores = computeScores({ totals: store.windowTotals(30, until), recent: store.windowTotals(7, until), weights: opts.weights, thresholds: opts.thresholds, now });
+  const totals = store.windowTotals(30, until);
+  const scores = computeScores({ totals, recent: store.windowTotals(7, until), weights: opts.weights, thresholds: opts.thresholds, now });
   store.replaceScores(scores);
+  store.setScoreHistory(rotateHistory(store.scoreHistory(), snapshotScores(scores, totals, until, now)));
   store.replaceSuggestions(accountSuggestions(scores, store.ads(), { now }), { scope: "account" });
   evaluateOutcomes(store, now);
   return {

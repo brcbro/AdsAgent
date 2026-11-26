@@ -189,3 +189,62 @@ test("a winner's dialog offers Write a brief like this", async ({ page }) => {
   await panel.getByRole("button", { name: "Write a brief like this" }).click();
   await expect(page.locator("#agent-brief")).toHaveValue(/Aufgabe: clone/);
 });
+
+test("Do this today: ranked cards with real actions; snooze and Mark done remove a card; Did it work lists it", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/performance");
+  await expect(page.getByTestId("perf-suggestions")).toHaveCount(0);
+  const today = page.getByTestId("perf-today");
+  const cards = today.getByTestId("today-card");
+  await expect(cards).toHaveCount(4);
+  await expect(cards.first()).toHaveAttribute("data-kind", "sync");
+
+  // Pause stays on the platform: the card links to the ad in Ads Manager, in a new tab.
+  const pause = today.locator('[data-id="kill_1"]');
+  await expect(pause).toContainText("€140/week at risk");
+  await expect(pause.getByRole("link", { name: "Pause in Ads Manager" })).toHaveAttribute("href", "https://adsmanager.facebook.com/adsmanager/manage/ads?act=1&selected_ad_ids=2");
+  await expect(pause.getByRole("link", { name: "Pause in Ads Manager" })).toHaveAttribute("target", "_blank");
+
+  // Snooze hides the teardown nudge for 7 days.
+  await today.locator('[data-id="teardowns"]').getByTestId("today-snooze").click();
+  await expect(cards).toHaveCount(3);
+  expect(api.calls.find((c) => c.path === "/api/performance/actions/teardowns/snooze")?.body).toEqual({ days: 7 });
+
+  // Mark paused accepts the suggestion; it moves to Did it work? with a pending outcome.
+  await pause.getByRole("button", { name: "Mark paused" }).click();
+  await expect(cards).toHaveCount(2);
+  expect(api.calls.some((c) => c.method === "POST" && c.path === "/api/performance/suggestions/kill_1/accept")).toBe(true);
+  const done = page.getByTestId("perf-done");
+  await expect(done.getByTestId("suggestion-card")).toHaveCount(2);
+  await expect(done).toContainText('Pause "Old creative"');
+  await expect(done).toContainText("Outcome pending");
+  await expect(done).toContainText("Improved");
+
+  // The sync card runs a sync.
+  await cards.first().getByRole("button", { name: "Sync now" }).click();
+  await expect(page.getByText("3 ads re-scored")).toBeVisible();
+  expect(api.unexpected).toEqual([]);
+});
+
+test("a fix card builds the brief, snoozes itself and opens the Agent", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/performance");
+  await page.getByTestId("perf-today").locator('[data-id="fix:meta:4:new_cta"]').getByRole("button", { name: "Brief new CTAs" }).click();
+  await expect(page).toHaveURL(/\/agent/);
+  await expect(page.locator("#agent-brief")).toHaveValue(/Aufgabe: new_cta/);
+  expect(api.calls.some((c) => c.method === "GET" && /\/api\/performance\/ads\/meta(%3A|:)4\/brief/.test(c.path))).toBe(true);
+  expect(api.calls.some((c) => c.method === "POST" && /\/api\/performance\/actions\/fix(%3A|:)meta(%3A|:)4(%3A|:)new_cta\/snooze/.test(c.path))).toBe(true);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("the changes line summarises what moved and filters the leaderboard", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/performance");
+  const line = page.getByTestId("perf-changes");
+  await expect(line).toContainText("1 new winner");
+  await expect(line).toContainText("1 new loser");
+  await expect(line).toContainText("30-day spend €1,204 (+20%)");
+  await line.getByRole("button", { name: "1 new loser" }).click();
+  await expect(page.getByTestId("perf-leaderboard").locator("tbody tr")).toHaveCount(1);
+  await expect(page.getByTestId("perf-leaderboard").locator("tbody tr")).toContainText("Old creative");
+});

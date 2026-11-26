@@ -298,6 +298,24 @@ export interface LeaderboardRow {
   score: number; percentile: number; isWinner: boolean; isLoser: boolean; isFatigued: boolean; confidence: "low" | "medium" | "high"; computedAt: string;
   ad: PlatformAd; projectTitle?: string; diagnosis?: AdDiagnosis;
 }
+export type TodayButton =
+  | { type: "brief"; fix: DiagnosisFix; label: string }
+  | { type: "link"; href: string; label: string }
+  | { type: "mark_done"; label: string }
+  | { type: "sync"; label: string }
+  | { type: "teardowns"; label: string };
+/** One "Do this today" card: ranked, with a button that does real work. */
+export interface TodayAction {
+  id: string; kind: "pause" | "scale" | "refresh_hook" | "fix" | "clone" | "sync" | "teardowns";
+  title: string; body: string; why?: string; impactEur?: number; impactLabel?: string; adId?: string; suggestionId?: string;
+  primary: TodayButton; secondary: TodayButton[]; tone: "danger" | "success" | "warning" | "accent" | "neutral";
+}
+export interface ChangeSummary {
+  ready: boolean; since?: string; until?: string;
+  newWinners: Array<{ adId: string; name: string }>; lostWinners: Array<{ adId: string; name: string }>;
+  newlyFatigued: Array<{ adId: string; name: string }>; newLosers: Array<{ adId: string; name: string }>;
+  spend?: { before: number; after: number }; cpa?: { before: number; after: number };
+}
 export type FunnelStage = "hook" | "hold" | "ctr" | "cpa";
 export type DiagnosisFix = "new_hook" | "pacing" | "new_cta" | "landing_page" | "clone" | "wait";
 /** Why an ad wins or loses: each funnel stage against the account, the bottleneck, and the fix. */
@@ -322,6 +340,11 @@ export interface PerformanceOverview {
   teardown: TeardownState;
   patternsUpdatedAt?: string;
   openSuggestions: number;
+  today: TodayAction[];
+  /** Data is old although a sync just ran: no ad has spent since this date. */
+  deliveryStoppedOn?: string;
+  changes: ChangeSummary;
+  doneActions: Suggestion[];
   imports: Array<{ file: string; platform?: AdPlatform; rows: number; importedAt: string }>;
   inbox: { dir: string; files: string[] }; latestMetricDate?: string; projects: Array<{ id: string; title: string }>; syncing: boolean;
 }

@@ -11,6 +11,7 @@ import { BriefingsSection } from "./BriefingsSection";
 import { ScriptSuggestions } from "./ScriptSuggestions";
 import { MetaConnectionsDialog } from "./MetaConnectionsDialog";
 import { DiagnosisLine, DiagnosisPanel } from "./Diagnosis";
+import { ChangesLine, DoneActionsSection, TodaySection } from "./TodaySection";
 import type { AdPlatform, LeaderboardRow, NormalizationReport, PerformanceOverview, SyncReport, Teardown } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -69,6 +70,17 @@ export default function PerformancePage() {
     finally { setSyncing(false); }
   }
 
+  async function runTeardowns() {
+    if (!d) return;
+    try {
+      const r = await api.runTeardowns();
+      await client.invalidateQueries({ queryKey: keys.performance });
+      const skipped = r.skipped ? ` · ${r.skipped} skipped by the ${d.teardown.maxPerRun}-call cap` : "";
+      const missing = r.needsTranscript ? ` · ${r.needsTranscript} need a transcript in ${d.teardown.creativesDir}` : "";
+      toast.success(`${r.done} ads torn down with ${r.llmCalls} LLM call${r.llmCalls === 1 ? "" : "s"}`, { description: `${r.patterns} patterns${skipped}${missing}${r.errors ? ` · ${r.errors} failed` : ""}` });
+    } catch (err) { toast.error("Teardown failed", { description: errorMessage(err) }); }
+  }
+
   const d = overview.data;
   const counts = useMemo(() => {
     const all = d?.leaderboard ?? [];
@@ -78,15 +90,17 @@ export default function PerformancePage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
-        <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-fg">Performance</h1>
             <p className="mt-1 text-sm text-fg-muted">Which ads win on Meta and Google, so the next brief starts from what already works.</p>
+            {d && !!d.leaderboard.length && <ChangesLine c={d.changes} onFilter={setFilter} />}
           </div>
           <Button variant="primary" loading={syncing} onClick={sync} data-testid="perf-sync"><RefreshCw /> Sync now</Button>
         </header>
 
-        {overview.isPending ? <Skeleton className="h-28" /> : d && <Sources data={d} />}
+        {d && !!d.leaderboard.length && <TodaySection actions={d.today} stoppedOn={d.deliveryStoppedOn} onSync={sync} onRunTeardowns={runTeardowns} />}
+        <div className="mt-6">{overview.isPending ? <Skeleton className="h-28" /> : d && <Sources data={d} />}</div>
         {d && d.normalization.platforms.length > 0 && <PlatformStrip report={d.normalization} />}
 
         <section className="mt-6">
@@ -118,18 +132,11 @@ export default function PerformancePage() {
           )}
         </section>
 
+        {d && <DoneActionsSection done={d.doneActions} />}
         {d && !!d.leaderboard.length && <ScriptSuggestions llmConfigured={d.teardown.llmConfigured} winners={counts.winners} />}
         {d && !!d.leaderboard.length && <BriefingsSection llmConfigured={d.teardown.llmConfigured} />}
         {d && !!d.leaderboard.length && (
-          <PatternsSection teardown={d.teardown} onRun={async () => {
-            try {
-              const r = await api.runTeardowns();
-              await client.invalidateQueries({ queryKey: keys.performance });
-              const skipped = r.skipped ? ` · ${r.skipped} skipped by the ${d.teardown.maxPerRun}-call cap` : "";
-              const missing = r.needsTranscript ? ` · ${r.needsTranscript} need a transcript in ${d.teardown.creativesDir}` : "";
-              toast.success(`${r.done} ads torn down with ${r.llmCalls} LLM call${r.llmCalls === 1 ? "" : "s"}`, { description: `${r.patterns} patterns${skipped}${missing}${r.errors ? ` · ${r.errors} failed` : ""}` });
-            } catch (err) { toast.error("Teardown failed", { description: errorMessage(err) }); }
-          }} />
+          <PatternsSection teardown={d.teardown} onRun={runTeardowns} />
         )}
       </div>
       {selected && d && <AdDialog row={selected} projects={d.projects} teardownEnabled={d.teardown.llmConfigured} onClose={() => setSelected(null)} />}
