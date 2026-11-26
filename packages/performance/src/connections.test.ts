@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { ENV_CONNECTION_ID, envMetaConnection, metaAdapters, metaConfigFor, metaConnections, normalizeConnectionInput, redactConnection } from "./connections.js";
 import { PerformanceStore } from "./store.js";
 import { syncAll } from "./sync.js";
 import type { AdPlatformAdapter } from "./sync.js";
+
+const TEST_INBOX = path.join(os.tmpdir(), "nonexistent-inbox-for-test-" + process.pid);
+test.after(() => fs.rmSync(TEST_INBOX, { recursive: true, force: true }));
 
 test("Connection input is validated and merged over the saved one; the token is kept when left blank", () => {
   assert.throws(() => normalizeConnectionInput({ label: "", accessToken: "t", accountIds: "1" }), /name/);
@@ -55,7 +61,7 @@ test("syncAll runs every connection, tags accounts with their connection, and sk
   const store = new PerformanceStore(":memory:");
   const report = await syncAll(store, {
     adapters: [fake("Client A", "meta_a", ["1", "2"]), fake("Client B", "meta_b", ["2", "3"]), fake("Broken", "meta_c", [], true)],
-    inboxDir: "/nonexistent-inbox-for-test-" + process.pid, projectIds: [], today: "2026-10-22", until: "2026-10-21",
+    inboxDir: TEST_INBOX, projectIds: [], today: "2026-10-22", until: "2026-10-21",
   });
   assert.deepEqual(report.accounts.map((a) => [a.connectionLabel, a.accountId, a.status]), [
     ["Client A", "meta:1", "synced"], ["Client A", "meta:2", "synced"],
