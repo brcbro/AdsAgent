@@ -44,6 +44,8 @@ export interface Project {
   introMs: number;
   /** "hook": presenter until the first sentence ends, then B-roll. "custom": introMs. */
   avatarUntil?: "hook" | "custom";
+  /** The hook as split in the editor; the renderer hands over to B-roll after its last word. "" = use the first sentence. */
+  hookDe?: string;
   avatarZoom: number;
   aspectRatio?: AspectRatio;
   outputSpeed?: number;
@@ -67,7 +69,7 @@ export interface Project {
 
 /** Fields the editor may change; everything else is owned by the server and pipeline. */
 export const EDITABLE_FIELDS = [
-  "title", "scriptDe", "introMs", "avatarUntil", "aspectRatio", "outputSpeed", "fullAvatar",
+  "title", "scriptDe", "hookDe", "introMs", "avatarUntil", "aspectRatio", "outputSpeed", "fullAvatar",
   "brollCutMs", "avatar", "music", "captions", "brollPinned", "brollExcluded",
 ] as const;
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
@@ -79,7 +81,7 @@ export interface RenderVersion {
   createdAt: string;
   file: string;
   sizeBytes: number;
-  settings: Partial<Pick<Project, "title" | "scriptDe" | "aspectRatio" | "outputSpeed" | "introMs" | "avatarUntil" | "fullAvatar"
+  settings: Partial<Pick<Project, "title" | "scriptDe" | "hookDe" | "aspectRatio" | "outputSpeed" | "introMs" | "avatarUntil" | "fullAvatar"
     | "brollCutMs" | "avatar" | "music" | "captions" | "brollPinned" | "brollExcluded">>;
 }
 

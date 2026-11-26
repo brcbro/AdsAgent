@@ -13,14 +13,117 @@ export function proportionalWords(text: string, durationMs: number): WordTimesta
   });
 }
 
+/** Never ends a sentence: German abbreviations and titles ("z.B.", "ca.", "Dr."). */
+const NEVER_ENDS = /^(?:(?:[a-zäöü]\.)+[a-zäöü]|ca|bzw|ggf|evtl|inkl|exkl|max|min|vgl|sog|bspw|ggü|vs|nr|dr|prof|mr|mrs|ms|st|tel|str)\.["»“”']?$/i;
+/** Ends a sentence only when a new one clearly follows ("… und so weiter usw. Dann …"). */
+const MAYBE_ENDS = /^(?:usw|etc)\.["»“”']?$/i;
+const GERMAN_MONTH = /^(?:januar|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember)/i;
+
 /**
- * When the hook (the script's first sentence) finishes, so the presenter can hand over to B-roll there.
- * Clamped to 1.5–10 s and always leaves at least 1.5 s of B-roll; falls back to `fallbackMs`.
+ * True when `word` closes a sentence. `next` is the word after it, which tells "am 3. Mai" and
+ * "usw. dann" apart from a real sentence end. Mirrors splitHook in the editor (HookSection.tsx).
  */
-export function hookEndMs(words: WordTimestamp[] | undefined, durationMs: number, fallbackMs: number): number {
-  const sentenceEnd = words?.find((w) => /[.!?…]["»“”']?$/.test(w.word));
-  const raw = sentenceEnd ? sentenceEnd.endMs + 150 : fallbackMs;
-  return Math.max(1500, Math.min(raw, 10_000, Math.max(1500, durationMs - 1500)));
+export function endsSentence(word: string, next?: string): boolean {
+  if (!/[.!?…]["»“”']?$/.test(word)) return false;
+  if (!/\.["»“”']?$/.test(word) || /[!?…]/.test(word)) return true;
+  if (NEVER_ENDS.test(word)) return false;
+  if (MAYBE_ENDS.test(word)) return !next || /^["»“”']?[A-ZÄÖÜ]/.test(next);
+  if (/^\d+\.["»“”']?$/.test(word) && next) return !(GERMAN_MONTH.test(next) || /^[a-zäöüß]/.test(next));
+  return true;
+}
+
+/** The script text with whitespace collapsed, for comparing the hook against the script. */
+const squash = (s: string) => s.trim().replace(/\s+/g, " ");
+
+/** The hook text, when it is still the start of the script (otherwise the script was edited after it was set). */
+export function validHookText(scriptDe: string, hookDe: string | undefined): string | undefined {
+  const hook = squash(hookDe ?? "");
+  return hook && squash(scriptDe).startsWith(hook) ? hook : undefined;
+}
+
+/** Where the hook ends: its own last word when the hook text is known, otherwise the first sentence end. */
+function hookEndWord(words: WordTimestamp[] | undefined, hookText?: string): { word?: WordTimestamp; from: "hook text" | "first sentence" } {
+  if (!words?.length) return { from: "first sentence" };
+  const tokens = hookText?.split(" ") ?? [];
+  if (tokens.length && words.length >= tokens.length) {
+    const last = words[tokens.length - 1];
+    const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    if (clean(last.word) === clean(tokens[tokens.length - 1])) return { word: last, from: "hook text" };
+  }
+  const i = words.findIndex((w, k) => endsSentence(w.word, words[k + 1]?.word));
+  return { word: i >= 0 ? words[i] : undefined, from: "first sentence" };
+}
+
+export type HookEnd = { ms: number; from: "hook text" | "first sentence" | "fixed length"; snapped: boolean };
+
+/**
+ * When the hook finishes, so the presenter can hand over to B-roll there. The hook is the text the
+ * editor marked as the hook (`hookText`), else the script's first sentence. The time is moved into the real
+ * pause after it. Always leaves at least 1.5 s of B-roll and keeps the hook at least 1.5 s; falls back to `fallbackMs`.
+ */
+export function hookEnd(
+  words: WordTimestamp[] | undefined,
+  durationMs: number,
+  fallbackMs: number,
+  pauses?: Pause[],
+  hookText?: string,
+): HookEnd {
+  const { word, from } = hookEndWord(words, hookText);
+  const estimate = word ? word.endMs + 150 : fallbackMs;
+  // Word timings are estimates (HeyGen's cues span whole lines, not words). The voice itself is exact:
+  // hand over inside the real pause that follows the hook, never in the middle of a word.
+  const raw = word ? snapToPause(estimate, pauses) : estimate;
+  return {
+    ms: Math.max(1500, Math.min(raw, Math.max(1500, durationMs - 1500))),
+    from: word ? from : "fixed length",
+    snapped: raw !== estimate,
+  };
+}
+
+export function hookEndMs(
+  words: WordTimestamp[] | undefined,
+  durationMs: number,
+  fallbackMs: number,
+  pauses?: Pause[],
+  hookText?: string,
+): number {
+  return hookEnd(words, durationMs, fallbackMs, pauses, hookText).ms;
+}
+
+/** A stretch of silence in the voice track. */
+export type Pause = { startMs: number; endMs: number };
+
+/** How far from the estimated hook end a real pause may sit and still count as the hook's end. */
+const PAUSE_WINDOW_MS = 1000;
+/** Shorter gaps are consonants and breaths, not the end of a sentence. */
+const MIN_PAUSE_MS = 150;
+
+/**
+ * The middle of the real pause nearest `estimateMs` (within ±1 s), or `estimateMs` when the voice has no
+ * pause there. Cutting mid-pause keeps the end of the hook and the start of the body both off the B-roll.
+ */
+export function snapToPause(estimateMs: number, pauses: Pause[] | undefined): number {
+  let best: number | undefined;
+  for (const p of pauses ?? []) {
+    if (p.endMs - p.startMs < MIN_PAUSE_MS) continue;
+    const mid = Math.round((p.startMs + p.endMs) / 2);
+    if (Math.abs(mid - estimateMs) > PAUSE_WINDOW_MS) continue;
+    if (best === undefined || Math.abs(mid - estimateMs) < Math.abs(best - estimateMs)) best = mid;
+  }
+  return best ?? estimateMs;
+}
+
+/** Parses ffmpeg `silencedetect` log output into pauses. */
+export function parseSilenceDetect(log: string): Pause[] {
+  const pauses: Pause[] = [];
+  let start: number | undefined;
+  for (const line of log.split(/\r?\n/)) {
+    const s = /silence_start:\s*(-?[\d.]+)/.exec(line);
+    if (s) { start = Math.max(0, Number(s[1])) * 1000; continue; }
+    const e = /silence_end:\s*(-?[\d.]+)/.exec(line);
+    if (e && start !== undefined) { pauses.push({ startMs: Math.round(start), endMs: Math.round(Number(e[1]) * 1000) }); start = undefined; }
+  }
+  return pauses;
 }
 
 function srtTimeMs(t: string): number {

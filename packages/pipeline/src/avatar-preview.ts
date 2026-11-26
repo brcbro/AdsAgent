@@ -39,5 +39,6 @@ export async function runAvatarPreview(id: string, onStage: (stage: "voice" | "a
   }
   fs.copyFileSync(source, path.join(adDir(id), "main.mp4"));
   onStage("render");
+  if (!meta.avatarUntil) { meta.avatarUntil = "hook"; saveMetadata(meta); }
   await runProduce(meta, { skipHeygen: true, elevenLabs: false, renderer: "ffmpeg", semanticBroll: true, factory: false, shuffleBroll: false });
 }

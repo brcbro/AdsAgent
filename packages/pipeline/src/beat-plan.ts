@@ -13,6 +13,8 @@ export type BeatPlanOptions = {
   /** Per-project clip choices from the editor. */
   pinned?: string[];
   excluded?: string[];
+  /** Recorded with the cuts (see readSavedBeats in produce.ts). */
+  hookDe?: string;
 };
 
 /** Keep rounding remainders from becoming a one-frame flash at the end of a video. */
@@ -38,7 +40,8 @@ function finalizeBeats(
     : stableBeats;
   fs.writeFileSync(
     path.join(adDir(adId), "beats.json"),
-    JSON.stringify({ introMs, beats: out, brollClips }, null, 2),
+    // The script and hook are kept so a later captions-only render knows whether these cuts still fit.
+    JSON.stringify({ introMs, scriptDe: seg.scriptDe, hookDe: opts.hookDe ?? "", beats: out, brollClips }, null, 2),
   );
   if (semantic) {
     const matched = out.filter((b) => b.kind === "broll" && b.query).length;
