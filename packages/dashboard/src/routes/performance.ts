@@ -5,11 +5,12 @@ import { ADS_DIR, REPO_ROOT } from "@ai-ads/core";
 import {
   COMPETITORS_DIR, CREATIVES_DIR, ENV_CONNECTION_ID, GoogleAdsAdapter, INBOX_DIR, MetaAdapter, PerformanceStore, googleConfigFromEnv, loadKbForPrompt,
   evaluateOutcomes, metaAdapters, metaConfigFor, metaConnections, normalizationReport, normalizeConnectionInput, projectSuggestionsFor, redactConnection,
-  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks, diagnoseAll, briefFromAd, todayActions, changesSince, deliveryStoppedOn,
+  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks, diagnoseAll, briefFromAd, todayActions, changesSince, deliveryStoppedOn, askContext, sanitizeAnswer,
   type AdDiagnosis, type AdScore, type DiagnosisFix, type MetaConnectionInput, type PlatformAd, type SuggestionKind, type SyncReport, type TeardownReport,
 } from "@ai-ads/performance";
 import { generateAndSaveBriefings, listKbBriefings } from "../../../pipeline/src/briefings-from-kb.js";
 import { suggestPerformanceScripts } from "../../../pipeline/src/performance-scripts.js";
+import { askPerformance } from "../../../pipeline/src/performance-ask.js";
 import { llmConfigured, teardownDeps } from "../teardown-deps.js";
 
 export interface LeaderboardRow extends AdScore {
@@ -191,6 +192,27 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
       patternsUpdatedAt: store.setting("patternsUpdatedAt"),
       openSuggestions: store.suggestions({ projectId: null, status: ["open"] }).length,
     });
+  });
+
+  /** "Ask about your data": one LLM call over a compact snapshot; cited ads are checked against it. */
+  app.post("/api/performance/ask", async (req, res) => {
+    const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+    if (!question) { res.status(400).json({ error: "Ask a question first" }); return; }
+    if (question.length > 500) { res.status(400).json({ error: "Keep the question under 500 characters" }); return; }
+    if (!llmConfigured()) { res.status(400).json({ error: "No LLM key configured (ANTHROPIC_API_KEY or OPENROUTER_API_KEY)" }); return; }
+    const scores = store.scores();
+    if (!scores.length) { res.status(400).json({ error: "No ad data yet. Sync first." }); return; }
+    const ads = store.ads();
+    const latestMetricDate = store.latestMetricDate();
+    const lastSyncAt = store.accounts().map((a) => a.lastSyncAt).filter((x): x is string => !!x).sort().at(-1);
+    const focusAdId = typeof req.body?.adId === "string" && scores.some((s) => s.adId === req.body.adId) ? req.body.adId as string : undefined;
+    const context = askContext({
+      scores, ads, diagnoses: diagnoseAll(scores, ads), activity: store.spendActivity(latestMetricDate), patterns: store.patterns(),
+      disabledPatternIds: store.disabledPatternIds(), changes: changesSince(store.scoreHistory(), ads), latestMetricDate,
+      deliveryStoppedOn: deliveryStoppedOn(latestMetricDate, lastSyncAt, new Date().toISOString()), focusAdId,
+    });
+    try { res.json(sanitizeAnswer(await askPerformance(question, context), context)); }
+    catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : String(err) }); }
   });
 
   /** Hides a "Do this today" card for `days` days (default 7). */

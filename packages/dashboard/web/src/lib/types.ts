@@ -316,6 +316,7 @@ export interface ChangeSummary {
   newlyFatigued: Array<{ adId: string; name: string }>; newLosers: Array<{ adId: string; name: string }>;
   spend?: { before: number; after: number }; cpa?: { before: number; after: number };
 }
+export interface AskAnswer { answer: string; citedAdIds: string[]; followUp: { adId: string; fix: Exclude<DiagnosisFix, "wait">; label: string } | null }
 export type FunnelStage = "hook" | "hold" | "ctr" | "cpa";
 export type DiagnosisFix = "new_hook" | "pacing" | "new_cta" | "landing_page" | "clone" | "wait";
 /** Why an ad wins or loses: each funnel stage against the account, the bottleneck, and the fix. */

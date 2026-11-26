@@ -29,6 +29,8 @@ export interface Prefs {
   agentDrafts: Record<string, string>;
   /** Unsaved script edits per review job. */
   agentScriptEdits: Record<string, string>;
+  /** Performance page: the "Make more winners" group is open. */
+  perfMakeMoreOpen: boolean;
 }
 
 const DEFAULTS: Prefs = {
@@ -47,6 +49,7 @@ const DEFAULTS: Prefs = {
   agentComposer: { productionMode: "heygen", duration: "20", auto: false, presenter: null, voice: null },
   agentDrafts: {},
   agentScriptEdits: {},
+  perfMakeMoreOpen: true,
 };
 
 const KEY = "adFactory.prefs.v1";

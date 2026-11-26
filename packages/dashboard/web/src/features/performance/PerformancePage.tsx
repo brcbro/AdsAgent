@@ -1,17 +1,19 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BarChart3, FolderInput, KeyRound, Link2, RefreshCw, TrendingDown, Trophy } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, ChevronRight, MessageCircleQuestion, FolderInput, KeyRound, Link2, RefreshCw, TrendingDown, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { cn, relativeTime } from "@/lib/format";
 import { keys, useAdSeries, usePerformance, useTeardown } from "@/lib/queries";
+import { usePrefs } from "@/lib/prefs";
 import { PatternsSection } from "./PatternsSection";
 import { BriefingsSection } from "./BriefingsSection";
 import { ScriptSuggestions } from "./ScriptSuggestions";
 import { MetaConnectionsDialog } from "./MetaConnectionsDialog";
 import { DiagnosisLine, DiagnosisPanel } from "./Diagnosis";
 import { ChangesLine, DoneActionsSection, TodaySection } from "./TodaySection";
+import { AskSection, type AskFocus, type AskHandle } from "./AskSection";
 import type { AdPlatform, LeaderboardRow, NormalizationReport, PerformanceOverview, SyncReport, Teardown } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -33,6 +35,10 @@ export default function PerformancePage() {
   const [platform, setPlatform] = useState<"all" | AdPlatform>("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "score", dir: "desc" });
   const [selected, setSelected] = useState<LeaderboardRow | null>(null);
+  const [askFocus, setAskFocus] = useState<AskFocus | null>(null);
+  const askRef = useRef<AskHandle>(null);
+  const [prefs, setPrefs] = usePrefs();
+  const rowById = useMemo(() => new Map((overview.data?.leaderboard ?? []).map((r) => [r.adId, r])), [overview.data]);
 
   const rows = useMemo(() => {
     const all = overview.data?.leaderboard ?? [];
@@ -132,14 +138,31 @@ export default function PerformancePage() {
           )}
         </section>
 
-        {d && <DoneActionsSection done={d.doneActions} />}
-        {d && !!d.leaderboard.length && <ScriptSuggestions llmConfigured={d.teardown.llmConfigured} winners={counts.winners} />}
-        {d && !!d.leaderboard.length && <BriefingsSection llmConfigured={d.teardown.llmConfigured} />}
         {d && !!d.leaderboard.length && (
-          <PatternsSection teardown={d.teardown} onRun={runTeardowns} />
+          <AskSection ref={askRef} llmConfigured={d.teardown.llmConfigured} changesReady={d.changes.ready} focus={askFocus} onClearFocus={() => setAskFocus(null)}
+            adName={(id) => rowById.get(id)?.ad.name} onOpenAd={(id) => { const r = rowById.get(id); if (r) setSelected(r); }} />
+        )}
+        {d && <DoneActionsSection done={d.doneActions} />}
+        {d && !!d.leaderboard.length && (
+          <section className="mt-10 border-t border-line pt-6" data-testid="perf-make-more">
+            <button type="button" onClick={() => setPrefs({ perfMakeMoreOpen: !prefs.perfMakeMoreOpen })} aria-expanded={prefs.perfMakeMoreOpen}
+              className="flex w-full items-center gap-2 text-left">
+              <ChevronRight className={cn("size-4 text-fg-muted transition-transform", prefs.perfMakeMoreOpen && "rotate-90")} aria-hidden />
+              <span className="text-base font-semibold text-fg">Make more winners</span>
+              <span className="text-xs text-fg-muted">Scripts from winners · briefings · winning patterns</span>
+            </button>
+            {prefs.perfMakeMoreOpen && (
+              <div className="-mt-2">
+                <ScriptSuggestions llmConfigured={d.teardown.llmConfigured} winners={counts.winners} />
+                <BriefingsSection llmConfigured={d.teardown.llmConfigured} />
+                <PatternsSection teardown={d.teardown} onRun={runTeardowns} />
+              </div>
+            )}
+          </section>
         )}
       </div>
-      {selected && d && <AdDialog row={selected} projects={d.projects} teardownEnabled={d.teardown.llmConfigured} onClose={() => setSelected(null)} />}
+      {selected && d && <AdDialog row={selected} projects={d.projects} teardownEnabled={d.teardown.llmConfigured} onClose={() => setSelected(null)}
+        onAsk={d.teardown.llmConfigured ? () => { setAskFocus({ adId: selected.adId, name: selected.ad.name }); setSelected(null); setTimeout(() => askRef.current?.focus(), 50); } : undefined} />}
     </div>
   );
 }
@@ -289,7 +312,7 @@ function Leaderboard({ rows, sort, onSort, onOpen }: { rows: LeaderboardRow[]; s
   );
 }
 
-function AdDialog({ row, projects, teardownEnabled, onClose }: { row: LeaderboardRow; projects: Array<{ id: string; title: string }>; teardownEnabled: boolean; onClose: () => void }) {
+function AdDialog({ row, projects, teardownEnabled, onClose, onAsk }: { row: LeaderboardRow; projects: Array<{ id: string; title: string }>; teardownEnabled: boolean; onClose: () => void; onAsk?: () => void }) {
   const client = useQueryClient();
   const series = useAdSeries(row.adId);
   const teardown = useTeardown(row.adId);
@@ -330,7 +353,7 @@ function AdDialog({ row, projects, teardownEnabled, onClose }: { row: Leaderboar
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title={row.ad.name} size="lg"
       description={`${PLATFORM_LABEL[row.ad.platform]}${row.ad.campaignName ? ` · ${row.ad.campaignName}` : ""}${row.ad.adsetName ? ` · ${row.ad.adsetName}` : ""} · ${row.ad.firstSeen} → ${row.ad.lastSeen}`}
-      footer={<><Button variant="ghost" onClick={onClose}>Close</Button><Button variant="primary" loading={saving} onClick={save} disabled={(row.ad.projectId ?? "") === projectId}>Save link</Button></>}>
+      footer={<>{onAsk && <Button variant="ghost" className="mr-auto" onClick={onAsk} data-testid="perf-ask-about-ad"><MessageCircleQuestion /> Ask about this ad</Button>}<Button variant="ghost" onClick={onClose}>Close</Button><Button variant="primary" loading={saving} onClick={save} disabled={(row.ad.projectId ?? "") === projectId}>Save link</Button></>}>
       <div className="space-y-5">
         <div className="flex flex-wrap gap-2">
           {row.isWinner && <Badge tone="success"><Trophy className="size-3" /> Winner · top of its account</Badge>}

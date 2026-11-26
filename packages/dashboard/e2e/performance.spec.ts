@@ -248,3 +248,58 @@ test("the changes line summarises what moved and filters the leaderboard", async
   await expect(page.getByTestId("perf-leaderboard").locator("tbody tr")).toHaveCount(1);
   await expect(page.getByTestId("perf-leaderboard").locator("tbody tr")).toContainText("Old creative");
 });
+
+test("Ask about your data: a preset question answers with cited ads and a follow-up brief", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/performance");
+  const ask = page.getByTestId("perf-ask");
+  await ask.getByRole("button", { name: "Why are our winners winning?" }).click();
+  const answer = ask.getByTestId("perf-ask-answer");
+  await expect(answer).toContainText("loss-framed hook");
+  expect(api.calls.find((c) => c.path === "/api/performance/ask")?.body).toEqual({ question: "Why are our winners winning?" });
+
+  // Cited ads open their dialog.
+  await expect(answer.getByTestId("perf-ask-cited")).toHaveText(["proj_1_h1_c1_9x16", "Old creative"]);
+  await answer.getByTestId("perf-ask-cited").nth(1).click();
+  await expect(page.getByRole("dialog")).toContainText("Old creative");
+  await page.keyboard.press("Escape");
+
+  // The follow-up turns into an Agent brief.
+  await answer.getByTestId("perf-ask-followup").click();
+  await expect(page).toHaveURL(/\/agent/);
+  await expect(page.locator("#agent-brief")).toHaveValue(/Aufgabe: clone/);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Ask about this ad scopes the question to the ad", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/performance");
+  await page.getByTestId("perf-leaderboard").locator("tbody tr").nth(2).click();
+  await page.getByRole("dialog").getByTestId("perf-ask-about-ad").click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const ask = page.getByTestId("perf-ask");
+  await expect(ask).toContainText("About: Old creative");
+  await expect(ask.getByLabel("Your question")).toBeFocused();
+  await ask.getByLabel("Your question").fill("Why is it losing?");
+  await ask.getByLabel("Your question").press("Enter");
+  await expect(ask.getByTestId("perf-ask-answer")).toContainText("first 3 seconds");
+  expect(api.calls.find((c) => c.path === "/api/performance/ask")?.body).toEqual({ question: "Why is it losing?", adId: "meta:2" });
+  await expect(ask.getByTestId("perf-ask-followup")).toHaveText(/Brief new hooks/);
+
+  // Clearing the focus asks about the whole account again.
+  await ask.getByRole("button", { name: "Ask about the whole account" }).click();
+  await expect(ask).not.toContainText("About: Old creative");
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Make more winners groups scripts, briefings and patterns, and remembers when it is closed", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/performance");
+  const group = page.getByTestId("perf-make-more");
+  for (const id of ["performance-scripts", "perf-briefings", "perf-patterns"]) await expect(group.getByTestId(id)).toBeVisible();
+  await group.getByRole("button", { name: /Make more winners/ }).click();
+  await expect(group.getByTestId("perf-briefings")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("perf-make-more").getByRole("button", { name: /Make more winners/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("perf-patterns")).toHaveCount(0);
+});

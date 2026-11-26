@@ -269,6 +269,12 @@ export async function mockApi(page: Page) {
         ],
       });
     }
+    if (method === "POST" && path === "/api/performance/ask") {
+      const { adId } = body as { question: string; adId?: string };
+      return json(adId
+        ? { answer: "Old creative loses in the first 3 seconds: hook rate 11% vs 25% in the account; hold and CTR are average.", citedAdIds: [adId], followUp: { adId, fix: "new_hook", label: "Brief new hooks" } }
+        : { answer: "Your winner proj_1_h1_c1_9x16 opens with a loss-framed hook (38% hook rate vs 25%). Old creative is the weakest ad.", citedAdIds: ["meta:1", "meta:2"], followUp: { adId: "meta:1", fix: "clone", label: "Brief more ads like it" } });
+    }
     if (method === "POST" && (m = path.match(/^\/api\/performance\/actions\/([^/]+)\/snooze$/))) {
       perf.snoozed.add(decodeURIComponent(m[1]));
       return json({ ok: true, until: "2026-12-03T00:00:00Z" });
