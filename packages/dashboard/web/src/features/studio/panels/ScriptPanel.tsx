@@ -8,7 +8,7 @@ import { Menu } from "@/components/ui/menu";
 import { Badge, Hint, Input, Label, Section } from "@/components/ui/primitives";
 import { Tip } from "@/components/ui/tooltip";
 import { useStudio } from "../studio-context";
-import { HookSection, useHookParts } from "./HookSection";
+import { HookSection, keepHook, useHookParts } from "./HookSection";
 
 const TARGET = { min: 20, max: 30 };
 
@@ -33,7 +33,7 @@ export function ScriptPanel() {
   const seconds = spokenSeconds(script, d.outputSpeed ?? 1);
   const inRange = seconds >= TARGET.min && seconds <= TARGET.max;
   const hasPresenter = !!d.avatar?.heygenAvatarId;
-  const [parts, setParts] = useHookParts(script, (s) => draft.update({ scriptDe: s }));
+  const [parts, setParts] = useHookParts(script, d.hookDe, (s, hookDe) => draft.update({ scriptDe: s, hookDe }));
   // Avatar videos always keep the presenter for the hook only, then B-roll for the body.
   useEffect(() => {
     if (hasPresenter && (d.avatarUntil !== "hook" || d.fullAvatar)) draft.update({ avatarUntil: "hook", fullAvatar: false });
@@ -66,7 +66,7 @@ export function ScriptPanel() {
             items={history.map((h) => ({
               label: relativeTime(h.at),
               description: h.text.slice(0, 90) + (h.text.length > 90 ? "…" : ""),
-              onSelect: () => draft.update({ scriptDe: h.text }),
+              onSelect: () => draft.update({ scriptDe: h.text, hookDe: keepHook(h.text, d.hookDe) }),
             }))}
           />
         }
@@ -77,7 +77,7 @@ export function ScriptPanel() {
             id="script"
             ref={area}
             value={script}
-            onChange={(e) => draft.update({ scriptDe: e.target.value })}
+            onChange={(e) => draft.update({ scriptDe: e.target.value, hookDe: keepHook(e.target.value, d.hookDe) })}
             spellCheck={false}
             lang="de"
             placeholder="Schreib hier dein deutsches Skript…"

@@ -5,17 +5,21 @@ import { ADS_DIR, REPO_ROOT } from "@ai-ads/core";
 import {
   COMPETITORS_DIR, CREATIVES_DIR, ENV_CONNECTION_ID, GoogleAdsAdapter, INBOX_DIR, MetaAdapter, PerformanceStore, googleConfigFromEnv, loadKbForPrompt,
   evaluateOutcomes, metaAdapters, metaConfigFor, metaConnections, normalizationReport, normalizeConnectionInput, projectSuggestionsFor, redactConnection,
-  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks,
-  type AdScore, type MetaConnectionInput, type PlatformAd, type SuggestionKind, type SyncReport, type TeardownReport,
+  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks, diagnoseAll, briefFromAd, todayActions, changesSince, deliveryStoppedOn, askContext, sanitizeAnswer,
+  type AdDiagnosis, type AdScore, type DiagnosisFix, type MetaConnectionInput, type PlatformAd, type SuggestionKind, type SyncReport, type TeardownReport,
 } from "@ai-ads/performance";
 import { generateAndSaveBriefings, listKbBriefings } from "../../../pipeline/src/briefings-from-kb.js";
 import { suggestPerformanceScripts } from "../../../pipeline/src/performance-scripts.js";
+import { askPerformance } from "../../../pipeline/src/performance-ask.js";
 import { llmConfigured, teardownDeps } from "../teardown-deps.js";
 
 export interface LeaderboardRow extends AdScore {
   ad: PlatformAd;
   projectTitle?: string;
+  diagnosis?: AdDiagnosis;
 }
+
+const FIXES: DiagnosisFix[] = ["new_hook", "pacing", "new_cta", "landing_page", "clone", "wait"];
 
 function projectTitles(): Map<string, string> {
   const titles = new Map<string, string>();
@@ -125,19 +129,38 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
 
   app.get("/api/performance/overview", (_req, res) => {
     const titles = projectTitles();
-    const adsById = new Map(store.ads().map((a) => [a.id, a]));
-    const leaderboard: LeaderboardRow[] = store.scores().flatMap((s) => {
+    const ads = store.ads();
+    const adsById = new Map(ads.map((a) => [a.id, a]));
+    const scores = store.scores();
+    const diagnoses = diagnoseAll(scores, ads);
+    const latestMetricDate = store.latestMetricDate();
+    const accountSuggestionList = store.suggestions({ projectId: null, kind: ["ad_to_scale", "ad_to_kill", "refresh_hook"] });
+    const accounts = store.accounts();
+    const lastSyncAt = accounts.map((a) => a.lastSyncAt).filter((x): x is string => !!x).sort().at(-1);
+    const nowIso = new Date().toISOString();
+    const today = todayActions({
+      scores, ads, accounts, diagnoses, suggestions: accountSuggestionList, teardowns: store.teardowns(),
+      activity: store.spendActivity(latestMetricDate), latestMetricDate, snoozed: store.snoozedActions(), llmConfigured: llmConfigured(), lastSyncAt, now: nowIso,
+    });
+    // Actions the user took (accepted suggestions), newest first, with their measured outcome.
+    const doneActions = store.suggestions({ projectId: null, status: ["accepted"] })
+      .sort((a, b) => (b.acceptedAt ?? b.createdAt).localeCompare(a.acceptedAt ?? a.createdAt)).slice(0, 8);
+    const leaderboard: LeaderboardRow[] = scores.flatMap((s) => {
       const ad = adsById.get(s.adId);
-      return ad ? [{ ...s, ad, projectTitle: ad.projectId ? titles.get(ad.projectId) : undefined }] : [];
+      return ad ? [{ ...s, ad, projectTitle: ad.projectId ? titles.get(ad.projectId) : undefined, diagnosis: diagnoses.get(s.adId) }] : [];
     });
     let inboxFiles: string[] = [];
     try { inboxFiles = fs.readdirSync(INBOX_DIR).filter((f) => /\.(csv|tsv)$/i.test(f)); } catch { /* inbox not created yet */ }
     res.json({
-      accounts: store.accounts(),
+      accounts,
       leaderboard,
       imports: store.imports(),
       inbox: { dir: path.relative(REPO_ROOT, INBOX_DIR).replace(/\\/g, "/"), files: inboxFiles },
-      latestMetricDate: store.latestMetricDate(),
+      latestMetricDate,
+      today,
+      deliveryStoppedOn: deliveryStoppedOn(latestMetricDate, lastSyncAt, nowIso),
+      changes: changesSince(store.scoreHistory(), ads),
+      doneActions,
       projects: [...titles.entries()].map(([id, title]) => ({ id, title })),
       syncing: !!current,
       meta: metaOverview(),
@@ -169,6 +192,35 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
       patternsUpdatedAt: store.setting("patternsUpdatedAt"),
       openSuggestions: store.suggestions({ projectId: null, status: ["open"] }).length,
     });
+  });
+
+  /** "Ask about your data": one LLM call over a compact snapshot; cited ads are checked against it. */
+  app.post("/api/performance/ask", async (req, res) => {
+    const question = typeof req.body?.question === "string" ? req.body.question.trim() : "";
+    if (!question) { res.status(400).json({ error: "Ask a question first" }); return; }
+    if (question.length > 500) { res.status(400).json({ error: "Keep the question under 500 characters" }); return; }
+    if (!llmConfigured()) { res.status(400).json({ error: "No LLM key configured (ANTHROPIC_API_KEY or OPENROUTER_API_KEY)" }); return; }
+    const scores = store.scores();
+    if (!scores.length) { res.status(400).json({ error: "No ad data yet. Sync first." }); return; }
+    const ads = store.ads();
+    const latestMetricDate = store.latestMetricDate();
+    const lastSyncAt = store.accounts().map((a) => a.lastSyncAt).filter((x): x is string => !!x).sort().at(-1);
+    const focusAdId = typeof req.body?.adId === "string" && scores.some((s) => s.adId === req.body.adId) ? req.body.adId as string : undefined;
+    const context = askContext({
+      scores, ads, diagnoses: diagnoseAll(scores, ads), activity: store.spendActivity(latestMetricDate), patterns: store.patterns(),
+      disabledPatternIds: store.disabledPatternIds(), changes: changesSince(store.scoreHistory(), ads), latestMetricDate,
+      deliveryStoppedOn: deliveryStoppedOn(latestMetricDate, lastSyncAt, new Date().toISOString()), focusAdId,
+    });
+    try { res.json(sanitizeAnswer(await askPerformance(question, context), context)); }
+    catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : String(err) }); }
+  });
+
+  /** Hides a "Do this today" card for `days` days (default 7). */
+  app.post("/api/performance/actions/:id/snooze", (req, res) => {
+    const days = Math.min(90, Math.max(1, Number(req.body?.days) || 7));
+    const until = new Date(Date.now() + days * 86_400_000).toISOString();
+    store.snoozeAction(req.params.id, until);
+    res.json({ ok: true, until });
   });
 
   app.get("/api/performance/patterns", (_req, res) => {
@@ -270,6 +322,17 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
   });
 
   app.get("/api/performance/projects", (_req, res) => { res.json(store.projectSummaries()); });
+
+  /** A German Agent brief from the ad, its diagnosis and its teardown; ?fix= picks the task (default: the diagnosis' own fix). */
+  app.get("/api/performance/ads/:id/brief", (req, res) => {
+    const ad = store.ad(req.params.id);
+    const scores = store.scores();
+    const score = scores.find((s) => s.adId === req.params.id);
+    if (!ad || !score) { res.status(404).json({ error: "Ad not found" }); return; }
+    const fix = typeof req.query.fix === "string" && (FIXES as string[]).includes(req.query.fix) ? (req.query.fix as DiagnosisFix) : undefined;
+    const diagnosis = diagnoseAll(scores, store.ads()).get(ad.id)!;
+    res.json({ brief: briefFromAd({ ad, score, diagnosis, teardown: store.teardown(ad.id), fix }) });
+  });
 
   app.get("/api/performance/ads/:id/series", (req, res) => {
     const ad = store.ad(req.params.id);

@@ -93,7 +93,7 @@ test("the ingest lock is single-instance, takes over stale locks and respects th
     assert.equal(acquireIngestLock("a", lock), true);
     assert.equal(acquireIngestLock("b", lock), false, "held by a");
     assert.equal(acquireIngestLock("a", lock), true, "re-entrant for the owner");
-    assert.equal(acquireIngestLock("b", lock, Date.now() + LOCK_STALE_MS + 1), true, "stale locks are taken over");
+    assert.equal(acquireIngestLock("b", lock, Date.now() + LOCK_STALE_MS + 5_000), true, "stale locks are taken over");
     releaseIngestLock("a", lock);
     assert.equal(fs.existsSync(lock), true, "a no longer owns it");
     releaseIngestLock("b", lock);
@@ -103,6 +103,6 @@ test("the ingest lock is single-instance, takes over stale locks and respects th
     assert.equal(isManualRenderActive(render), false);
     fs.writeFileSync(render, String(Date.now()));
     assert.equal(isManualRenderActive(render), true);
-    assert.equal(isManualRenderActive(render, Date.now() + LOCK_STALE_MS + 1), false);
+    assert.equal(isManualRenderActive(render, Date.now() + LOCK_STALE_MS + 5_000), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

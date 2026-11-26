@@ -70,7 +70,7 @@ async function execute(job: AgentJob) {
   if (!meta) {
     const now = new Date().toISOString();
     meta = ProjectMetadata.parse({ id: job.projectId, title: job.title || "Agent German Video", scriptDe: job.scriptDe,
-      introMs: 3000, avatarUntil: job.productionMode === "heygen" ? "hook" : undefined,
+      introMs: 3000, avatarUntil: "hook",
       aspectRatio: "9:16", fullAvatar: false, fastCuts: false, brollCutMs: 1800,
       avatar: job.productionMode === "heygen"
         ? { heygenAvatarId: job.avatarId!, name: job.avatarName, ...(job.voiceId ? { voiceId: job.voiceId, voiceName: job.voiceName } : {}) }

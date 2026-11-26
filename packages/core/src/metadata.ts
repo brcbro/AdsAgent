@@ -45,6 +45,11 @@ export const ProjectMetadata = z.object({
    * "hook": until the end of the script's first sentence (timed from the real voice); "custom": introMs.
    */
   avatarUntil: z.enum(["hook", "custom"]).optional(),
+  /**
+   * The hook as the editor split it: the start of `scriptDe` that the presenter says on screen.
+   * Without it (or when the script no longer starts with it) the hook is the script's first sentence.
+   */
+  hookDe: z.string().optional(),
   avatarZoom: z.number().min(1).max(2.5).default(1),
   aspectRatio: z.enum(["9:16", "16:9"]).default("16:9"),
   /** Baked into final MP4 via ffmpeg (e.g. 1.2 = 20% faster). */

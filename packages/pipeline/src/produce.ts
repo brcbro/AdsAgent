@@ -3,6 +3,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  type Beat,
   Segment,
   WordTimestamp,
   ProjectMetadata,
@@ -23,7 +24,8 @@ import { saveRenderVersion } from "./versions.js";
 import { synthesize } from "./elevenlabs.js";
 import { getAvatarLook, getVoice, type HeyGenAvatar } from "./heygen.js";
 import { config } from "./config.js";
-import { hookEndMs, proportionalWords, wordsFromSrt } from "./timing.js";
+import { hookEnd, parseSilenceDetect, proportionalWords, validHookText, wordsFromSrt, type Pause } from "./timing.js";
+import { resolveFfmpegBin } from "./ffmpeg-render.js";
 import { assertScriptCompliant } from "./compliance.js";
 import { planBeatsForAd } from "./beat-plan.js";
 import { renderAd, applyOutputSpeed } from "./render-ad.js";
@@ -69,6 +71,36 @@ async function probeDurationMs(file: string): Promise<number> {
     "-of", "default=noprint_wrappers=1:nokey=1", file,
   ]);
   return Math.round(parseFloat(stdout.trim()) * 1000);
+}
+
+/**
+ * The cuts of an earlier render, reused when only captions or music changed. A different script or hook
+ * means the old cut points no longer match the voice, so the beats are planned again.
+ * Files from before this check carry no script and are kept as they were.
+ */
+function readSavedBeats(beatsPath: string, meta: ProjectMetadata): Beat[] | undefined {
+  if (!fs.existsSync(beatsPath)) return undefined;
+  try {
+    const saved = JSON.parse(fs.readFileSync(beatsPath, "utf-8")) as { beats?: Beat[]; scriptDe?: string; hookDe?: string };
+    if (!Array.isArray(saved.beats)) return undefined;
+    if (saved.scriptDe !== undefined && (saved.scriptDe !== meta.scriptDe || (saved.hookDe ?? "") !== (meta.hookDe ?? ""))) {
+      console.log(`[${meta.id}] Script or hook changed since the last render: planning the cuts again`);
+      return undefined;
+    }
+    return saved.beats;
+  } catch { return undefined; }
+}
+
+/** Real pauses in the voice track, used to hand over from the hook to B-roll between sentences. */
+async function detectPauses(file: string): Promise<Pause[]> {
+  try {
+    const { stderr } = await run(resolveFfmpegBin(), [
+      "-hide_banner", "-nostats", "-i", file, "-vn", "-af", "silencedetect=noise=-35dB:d=0.15", "-f", "null", "-",
+    ], { maxBuffer: 16 * 1024 * 1024 });
+    return parseSilenceDetect(stderr);
+  } catch {
+    return []; // Falls back to the word timings.
+  }
 }
 
 export async function runProduce(
@@ -176,13 +208,19 @@ export async function runProduce(
   seg.avatarPath = avatarPath;
 
   const beatsPath = path.join(dir, "beats.json");
-  if (skipHeygen && fs.existsSync(beatsPath) && !options.shuffleBroll && !options.semanticBroll) {
-    seg.beats = JSON.parse(fs.readFileSync(beatsPath, "utf-8")).beats;
+  const savedBeats = skipHeygen && !options.shuffleBroll && !options.semanticBroll ? readSavedBeats(beatsPath, meta) : undefined;
+  if (savedBeats) {
+    seg.beats = savedBeats;
   } else {
-    const introMs = meta.avatarUntil === "hook"
-      ? hookEndMs(seg.words, seg.durationMs ?? seg.estimatedMs ?? 30000, meta.introMs)
-      : meta.introMs;
-    if (meta.avatarUntil === "hook") console.log(`[${meta.id}] Presenter on screen for the hook: ${(introMs / 1000).toFixed(1)}s, then B-roll`);
+    let introMs = meta.introMs;
+    if (meta.avatarUntil === "hook") {
+      const end = hookEnd(
+        seg.words, seg.durationMs ?? seg.estimatedMs ?? 30000, meta.introMs,
+        await detectPauses(avatarPath), validHookText(meta.scriptDe, meta.hookDe),
+      );
+      introMs = end.ms;
+      console.log(`[${meta.id}] Presenter on screen for the hook: ${(end.ms / 1000).toFixed(1)}s (${end.from}${end.snapped ? ", cut in the pause after it" : end.from === "fixed length" ? "" : ", from word timings"}), then B-roll`);
+    }
     seg.beats = planBeatsForAd(seg, introMs, meta.id, {
       fullAvatar: meta.fullAvatar,
       brollCutMs: meta.brollCutMs,
@@ -190,6 +228,7 @@ export async function runProduce(
       semantic: options.semanticBroll,
       pinned: meta.brollPinned,
       excluded: meta.brollExcluded,
+      hookDe: meta.hookDe,
     });
   }
 

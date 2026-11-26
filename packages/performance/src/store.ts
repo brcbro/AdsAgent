@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { REPO_ROOT } from "@ai-ads/core";
+import type { ScoreHistory } from "./changes.js";
 import type { Pattern } from "./patterns.js";
 import type { Suggestion, SuggestionKind, SuggestionStatus } from "./suggest.js";
 import type { Teardown } from "./teardown.js";
@@ -264,6 +265,27 @@ export class PerformanceStore {
       views: opt(r.views), conversions: opt(r.conversions), conversionValue: opt(r.conversion_value),
     }));
   }
+  /** Per ad: the last day with spend (any time) and how many days had spend in the `days`-day window ending at `until`. */
+  spendActivity(until = new Date().toISOString().slice(0, 10), days = 30): Map<string, { lastSpendDate?: string; activeDays: number }> {
+    const from = new Date(`${until}T00:00:00Z`); from.setUTCDate(from.getUTCDate() - (days - 1));
+    const rows = this.db.prepare(`SELECT ad_id, MAX(date) last_date, SUM(CASE WHEN date BETWEEN ? AND ? THEN 1 ELSE 0 END) active
+      FROM ad_metrics_daily WHERE spend > 0 GROUP BY ad_id`).all(from.toISOString().slice(0, 10), until);
+    return new Map(rows.map((r) => [String(r.ad_id), { lastSpendDate: r.last_date ? String(r.last_date) : undefined, activeDays: Number(r.active ?? 0) }]));
+  }
+  /** Action id → ISO time until which a "Do this today" card stays hidden. Expired entries are dropped on write. */
+  snoozedActions(): Record<string, string> {
+    try { return JSON.parse(this.setting("snoozedActions", "{}")) as Record<string, string>; } catch { return {}; }
+  }
+  snoozeAction(id: string, until: string, now = new Date().toISOString()) {
+    const live = Object.fromEntries(Object.entries(this.snoozedActions()).filter(([, u]) => u > now));
+    this.setSetting("snoozedActions", JSON.stringify({ ...live, [id]: until }));
+  }
+  scoreHistory(): ScoreHistory | undefined {
+    const raw = this.setting("scoreHistory");
+    if (!raw) return undefined;
+    try { return JSON.parse(raw) as ScoreHistory; } catch { return undefined; }
+  }
+  setScoreHistory(h: ScoreHistory) { this.setSetting("scoreHistory", JSON.stringify(h)); }
   latestMetricDate(): string | undefined {
     const r = this.db.prepare("SELECT MAX(date) d FROM ad_metrics_daily").get();
     return r?.d ? String(r.d) : undefined;

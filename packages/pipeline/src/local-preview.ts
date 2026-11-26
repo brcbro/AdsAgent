@@ -63,6 +63,8 @@ export async function runLocalPreview(id: string, sourceId?: string, onStage?: (
   await prepareVoicePreviewSource(meta, audioPath);
   // The local source exists before produce runs; missing sources fail closed.
   onStage?.("render");
+  // Projects made before hook timing existed cut to B-roll at a fixed 3 s, often mid-hook.
+  if (!meta.avatarUntil) { meta.avatarUntil = "hook"; saveMetadata(meta); }
   await runProduce(meta, { skipHeygen: true, elevenLabs: true, renderer: "ffmpeg", semanticBroll: true, factory: false, shuffleBroll: false });
 }
 

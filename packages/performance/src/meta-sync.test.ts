@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { MetaAdapter } from "./adapters/meta.js";
 import { PerformanceStore } from "./store.js";
 import { startNightlySync, syncAll, syncMeta } from "./sync.js";
 import type { AdMetricsDaily } from "./types.js";
+
+const TEST_INBOX = path.join(os.tmpdir(), "nonexistent-inbox-for-test-" + process.pid);
+test.after(() => fs.rmSync(TEST_INBOX, { recursive: true, force: true }));
 
 function fakeMeta(opts: { failAds?: boolean } = {}) {
   const calls: Array<{ account: string; from: string; to: string }> = [];
@@ -53,13 +59,13 @@ test("First Meta sync backfills 90 days, the next one re-pulls 3 days; deleted a
 
 test("syncAll combines inbox, Meta and scoring; an account error is reported without aborting", async () => {
   const store = new PerformanceStore(":memory:");
-  const ok = await syncAll(store, { meta: fakeMeta().adapter, inboxDir: "/nonexistent-inbox-for-test-" + process.pid, projectIds: ["proj_a"], today: "2026-10-21", until: "2026-10-20" });
+  const ok = await syncAll(store, { meta: fakeMeta().adapter, inboxDir: TEST_INBOX, projectIds: ["proj_a"], today: "2026-10-21", until: "2026-10-20" });
   assert.equal(ok.accounts[0].status, "synced"); assert.equal(ok.adsScored, 3); assert.equal(ok.winners, 1);
   assert.equal(store.scores()[0].adId, "meta:1");
   assert.deepEqual(Object.keys(store.projectSummaries()), ["proj_a"]);
   assert.equal(store.projectSummaries().proj_a.winners, 1); assert.equal(store.projectSummaries().proj_a.bestVariantKey, "h1_c1_9x16");
 
-  const failed = await syncAll(store, { meta: fakeMeta({ failAds: true }).adapter, inboxDir: "/nonexistent-inbox-for-test-" + process.pid, projectIds: [], today: "2026-10-22", until: "2026-10-20" });
+  const failed = await syncAll(store, { meta: fakeMeta({ failAds: true }).adapter, inboxDir: TEST_INBOX, projectIds: [], today: "2026-10-22", until: "2026-10-20" });
   assert.equal(failed.accounts[0].status, "error"); assert.match(failed.accounts[0].error!, /request limit/);
   assert.equal(failed.adsScored, 3, "old data is still scored");
   store.close();

@@ -82,6 +82,8 @@ export async function mockApi(page: Page) {
   const data = fixtures();
   const calls: ApiCall[] = [];
   const unexpected: string[] = [];
+  // Performance "Do this today" state: snoozed cards and suggestions accepted from the page.
+  const perf = { snoozed: new Set<string>(), accepted: new Set<string>() };
 
   await page.route("**/data/**", (route) => route.fulfill({ status: 404, body: "" }));
   await page.route("**/api/**", async (route) => {
@@ -220,9 +222,16 @@ export async function mockApi(page: Page) {
       return json({
         accounts: [{ id: "meta:1", platform: "meta", externalId: "1", name: "Meta (CSV import)", status: "csv", lastSyncAt: "2026-10-30T08:00:00Z" }],
         leaderboard: [
-          { ...score("meta:1", { score: 1.2, percentile: 1, isWinner: true, hookRate: 0.38 }), ad: ad("meta:1", "proj_1_h1_c1_9x16", "proj_1"), projectTitle: "Workday planning" },
-          { ...score("meta:2", { score: -1.1, percentile: 0, isLoser: true, hookRate: 0.11 }), ad: ad("meta:2", "Old creative") },
-          { ...score("meta:3", { score: 0.1, confidence: "low", impressions: 300, spend: 4 }), ad: ad("meta:3", "Tiny test") },
+          { ...score("meta:1", { score: 1.2, percentile: 1, isWinner: true, hookRate: 0.38 }), ad: ad("meta:1", "proj_1_h1_c1_9x16", "proj_1"), projectTitle: "Workday planning",
+            diagnosis: { verdict: "strong", fix: "clone", strongStages: ["hook"], summary: "Above average on hook with no weak stage → scale it and brief more ads like it.", stages: [
+              { stage: "hook", value: 0.38, baseline: 0.18, ratio: 2.1, level: "strong" }, { stage: "hold", value: 0.3, baseline: 0.3, ratio: 1, level: "ok" },
+              { stage: "ctr", value: 0.015, baseline: 0.015, ratio: 1, level: "ok" }, { stage: "cpa", value: 30, baseline: 30, ratio: 1, level: "ok" }] } },
+          { ...score("meta:2", { score: -1.1, percentile: 0, isLoser: true, hookRate: 0.11 }), ad: ad("meta:2", "Old creative"),
+            diagnosis: { verdict: "weak_hook", fix: "new_hook", weakStage: "hook", strongStages: [], summary: "Weak hook (0.4× avg) → write a new hook, keep body and CTA.", stages: [
+              { stage: "hook", value: 0.11, baseline: 0.3, ratio: 0.4, level: "weak" }, { stage: "hold", value: 0.3, baseline: 0.3, ratio: 1, level: "ok" },
+              { stage: "ctr", value: 0.015, baseline: 0.015, ratio: 1, level: "ok" }, { stage: "cpa", value: 30, baseline: 30, ratio: 1, level: "ok" }] } },
+          { ...score("meta:3", { score: 0.1, confidence: "low", impressions: 300, spend: 4 }), ad: ad("meta:3", "Tiny test"),
+            diagnosis: { verdict: "needs_data", fix: "wait", strongStages: [], needs: { impressions: 700, spend: 16 }, summary: "Too early to judge: needs ~€16 more spend and ~700 more impressions.", stages: [] } },
         ],
         imports: [{ file: "meta-october.csv", platform: "meta", rows: 90, importedAt: "2026-10-30T08:00:00Z" }],
         inbox: { dir: "data/performance/inbox", files: ["meta-october.csv"] }, latestMetricDate: "2026-10-30",
@@ -238,7 +247,42 @@ export async function mockApi(page: Page) {
         nightly: { enabled: true, hour: 3, lastRun: "2026-10-30", lastResult: "ok" },
         teardown: { llmConfigured: true, auto: true, maxPerRun: 10, running: false, whisper: false, creativesDir: "data/performance/creatives", competitorsDir: "data/performance/competitors", counts: { done: 6, needsTranscript: 1, errors: 0, competitors: 1 } },
         patternsUpdatedAt: "2026-10-30T08:05:00Z", openSuggestions: 3,
+        today: [
+          { id: "sync:2026-10-30", kind: "sync", tone: "neutral", title: "Your data stops on 30 Oct, 27 days ago", body: "Every number on this page is that old. Sync to judge the ads that are running now.",
+            primary: { type: "sync", label: "Sync now" }, secondary: [] },
+          { id: "kill_1", suggestionId: "kill_1", adId: "meta:2", kind: "pause", tone: "danger", title: 'Pause "Old creative"', body: "Bottom of its account over 30 days with €600 already spent.",
+            why: "hook rate 11.0% vs 21.0%", impactEur: 140, impactLabel: "€140/week at risk",
+            primary: { type: "link", href: "https://adsmanager.facebook.com/adsmanager/manage/ads?act=1&selected_ad_ids=2", label: "Pause in Ads Manager" },
+            secondary: [{ type: "mark_done", label: "Mark paused" }, { type: "brief", fix: "new_hook", label: "Brief new hooks" }] },
+          { id: "fix:meta:4:new_cta", adId: "meta:4", kind: "fix", tone: "warning", title: 'New CTA for "Mid ad"', body: "Strong hook (1.8× avg), weak CTR (0.5× avg) → try a new CTA.",
+            impactEur: 90, impactLabel: "€90/week spend", primary: { type: "brief", fix: "new_cta", label: "Brief new CTAs" }, secondary: [] },
+          { id: "teardowns", kind: "teardowns", tone: "neutral", title: "1 winner not analysed yet", body: "A teardown explains why an ad wins.", primary: { type: "teardowns", label: "Run teardowns" }, secondary: [] },
+        ].filter((a) => !perf.snoozed.has(a.id) && !(a.suggestionId && perf.accepted.has(a.suggestionId))),
+        changes: { ready: true, since: "2026-10-23", until: "2026-10-30", newWinners: [{ adId: "meta:1", name: "proj_1_h1_c1_9x16" }], lostWinners: [], newlyFatigued: [],
+          newLosers: [{ adId: "meta:2", name: "Old creative" }], spend: { before: 1000, after: 1204 }, cpa: { before: 32, after: 30 } },
+        doneActions: [
+          ...(perf.accepted.has("kill_1") ? [{ id: "kill_1", kind: "ad_to_kill", title: 'Pause "Old creative"', body: "Bottom of its account.", rationale: "hook rate 11.0% vs 21.0%", patternIds: [], exampleAdIds: ["meta:2"], score: 1,
+            status: "accepted", createdAt: "2026-10-30T08:05:00Z", acceptedAt: "2026-11-26T08:00:00Z", outcome: { status: "pending", summary: "The cited ad has no fresh scores yet.", measuredAt: "2026-11-26T08:00:00Z", adIds: ["meta:2"] } }] : []),
+          { id: "refresh_1", kind: "refresh_hook", title: 'Refresh the hook of "Tired ad"', body: "Still a winner but fading.", rationale: "hook rate 20.0% vs 21.0%", patternIds: [], exampleAdIds: ["meta:3"], score: 1,
+            status: "accepted", createdAt: "2026-10-20T00:00:00Z", acceptedAt: "2026-10-20T00:00:00Z",
+            outcome: { status: "improved", summary: "hook 20.0% → 26.0% · CTR 1.0% → 1.2% · CPA -5% since 2026-10-20", measuredAt: "2026-10-30T08:05:00Z", adIds: ["meta:3"] } },
+        ],
       });
+    }
+    if (method === "POST" && path === "/api/performance/ask") {
+      const { adId } = body as { question: string; adId?: string };
+      return json(adId
+        ? { answer: "Old creative loses in the first 3 seconds: hook rate 11% vs 25% in the account; hold and CTR are average.", citedAdIds: [adId], followUp: { adId, fix: "new_hook", label: "Brief new hooks" } }
+        : { answer: "Your winner proj_1_h1_c1_9x16 opens with a loss-framed hook (38% hook rate vs 25%). Old creative is the weakest ad.", citedAdIds: ["meta:1", "meta:2"], followUp: { adId: "meta:1", fix: "clone", label: "Brief more ads like it" } });
+    }
+    if (method === "POST" && (m = path.match(/^\/api\/performance\/actions\/([^/]+)\/snooze$/))) {
+      perf.snoozed.add(decodeURIComponent(m[1]));
+      return json({ ok: true, until: "2026-12-03T00:00:00Z" });
+    }
+    if (method === "POST" && (m = path.match(/^\/api\/performance\/suggestions\/([^/]+)\/(accept|dismiss|reopen)$/))) {
+      const id = decodeURIComponent(m[1]);
+      if (m[2] === "accept") perf.accepted.add(id); else perf.accepted.delete(id);
+      return json({ ok: true });
     }
     if (method === "GET" && path === "/api/performance/suggestions") {
       const status = (url.searchParams.get("status") ?? "open,accepted").split(",");
@@ -260,7 +304,6 @@ export async function mockApi(page: Page) {
           ];
       return json({ suggestions: all.filter((s) => status.includes(s.status) && (!kinds || kinds.includes(s.kind))) });
     }
-    if (method === "POST" && (m = path.match(/^\/api\/performance\/suggestions\/([^/]+)\/(accept|dismiss|reopen)$/))) return json({ ok: true });
     if (method === "GET" && path === "/api/performance/briefings") {
       return json({ briefings: [{
         id: "kb_2026_10_30_01_verpasste_chancen", angle: "Verpasste Chancen: Der Markt wartet nicht", persona: "Männer 25–45, angestellt, konsumieren Finfluencer-Content", painPoint: "Sieht andere verdienen", promise: "System statt Bauchgefühl", tone: "Direkt",
@@ -283,6 +326,9 @@ export async function mockApi(page: Page) {
       });
     }
     if (method === "POST" && (m = path.match(/^\/api\/performance\/patterns\/([^/]+)\/toggle$/))) return json({ ok: true, disabled: (body as { disabled?: boolean }).disabled !== false });
+    if (method === "GET" && (m = path.match(/^\/api\/performance\/ads\/([^/]+)\/brief$/))) {
+      return json({ brief: `Vorlage: „${decodeURIComponent(m[1])}“ · Aufgabe: ${url.searchParams.get("fix") ?? "default"}` });
+    }
     if (method === "GET" && (m = path.match(/^\/api\/performance\/ads\/([^/]+)\/teardown$/))) {
       if (m[1] !== "meta%3A1" && m[1] !== "meta:1") return json({ error: "No teardown yet" }, 404);
       return json({

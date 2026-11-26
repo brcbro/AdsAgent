@@ -1,15 +1,19 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BarChart3, FolderInput, KeyRound, Link2, RefreshCw, TrendingDown, Trophy } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, ChevronRight, MessageCircleQuestion, FolderInput, KeyRound, Link2, RefreshCw, TrendingDown, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { cn, relativeTime } from "@/lib/format";
 import { keys, useAdSeries, usePerformance, useTeardown } from "@/lib/queries";
+import { usePrefs } from "@/lib/prefs";
 import { PatternsSection } from "./PatternsSection";
 import { BriefingsSection } from "./BriefingsSection";
 import { ScriptSuggestions } from "./ScriptSuggestions";
 import { MetaConnectionsDialog } from "./MetaConnectionsDialog";
+import { DiagnosisLine, DiagnosisPanel } from "./Diagnosis";
+import { ChangesLine, DoneActionsSection, TodaySection } from "./TodaySection";
+import { AskSection, type AskFocus, type AskHandle } from "./AskSection";
 import type { AdPlatform, LeaderboardRow, NormalizationReport, PerformanceOverview, SyncReport, Teardown } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -31,6 +35,10 @@ export default function PerformancePage() {
   const [platform, setPlatform] = useState<"all" | AdPlatform>("all");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "score", dir: "desc" });
   const [selected, setSelected] = useState<LeaderboardRow | null>(null);
+  const [askFocus, setAskFocus] = useState<AskFocus | null>(null);
+  const askRef = useRef<AskHandle>(null);
+  const [prefs, setPrefs] = usePrefs();
+  const rowById = useMemo(() => new Map((overview.data?.leaderboard ?? []).map((r) => [r.adId, r])), [overview.data]);
 
   const rows = useMemo(() => {
     const all = overview.data?.leaderboard ?? [];
@@ -68,6 +76,17 @@ export default function PerformancePage() {
     finally { setSyncing(false); }
   }
 
+  async function runTeardowns() {
+    if (!d) return;
+    try {
+      const r = await api.runTeardowns();
+      await client.invalidateQueries({ queryKey: keys.performance });
+      const skipped = r.skipped ? ` · ${r.skipped} skipped by the ${d.teardown.maxPerRun}-call cap` : "";
+      const missing = r.needsTranscript ? ` · ${r.needsTranscript} need a transcript in ${d.teardown.creativesDir}` : "";
+      toast.success(`${r.done} ads torn down with ${r.llmCalls} LLM call${r.llmCalls === 1 ? "" : "s"}`, { description: `${r.patterns} patterns${skipped}${missing}${r.errors ? ` · ${r.errors} failed` : ""}` });
+    } catch (err) { toast.error("Teardown failed", { description: errorMessage(err) }); }
+  }
+
   const d = overview.data;
   const counts = useMemo(() => {
     const all = d?.leaderboard ?? [];
@@ -77,15 +96,17 @@ export default function PerformancePage() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
-        <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <header className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-fg">Performance</h1>
             <p className="mt-1 text-sm text-fg-muted">Which ads win on Meta and Google, so the next brief starts from what already works.</p>
+            {d && !!d.leaderboard.length && <ChangesLine c={d.changes} onFilter={setFilter} />}
           </div>
           <Button variant="primary" loading={syncing} onClick={sync} data-testid="perf-sync"><RefreshCw /> Sync now</Button>
         </header>
 
-        {overview.isPending ? <Skeleton className="h-28" /> : d && <Sources data={d} />}
+        {d && !!d.leaderboard.length && <TodaySection actions={d.today} stoppedOn={d.deliveryStoppedOn} onSync={sync} onRunTeardowns={runTeardowns} />}
+        <div className="mt-6">{overview.isPending ? <Skeleton className="h-28" /> : d && <Sources data={d} />}</div>
         {d && d.normalization.platforms.length > 0 && <PlatformStrip report={d.normalization} />}
 
         <section className="mt-6">
@@ -117,21 +138,31 @@ export default function PerformancePage() {
           )}
         </section>
 
-        {d && !!d.leaderboard.length && <ScriptSuggestions llmConfigured={d.teardown.llmConfigured} winners={counts.winners} />}
-        {d && !!d.leaderboard.length && <BriefingsSection llmConfigured={d.teardown.llmConfigured} />}
         {d && !!d.leaderboard.length && (
-          <PatternsSection teardown={d.teardown} onRun={async () => {
-            try {
-              const r = await api.runTeardowns();
-              await client.invalidateQueries({ queryKey: keys.performance });
-              const skipped = r.skipped ? ` · ${r.skipped} skipped by the ${d.teardown.maxPerRun}-call cap` : "";
-              const missing = r.needsTranscript ? ` · ${r.needsTranscript} need a transcript in ${d.teardown.creativesDir}` : "";
-              toast.success(`${r.done} ads torn down with ${r.llmCalls} LLM call${r.llmCalls === 1 ? "" : "s"}`, { description: `${r.patterns} patterns${skipped}${missing}${r.errors ? ` · ${r.errors} failed` : ""}` });
-            } catch (err) { toast.error("Teardown failed", { description: errorMessage(err) }); }
-          }} />
+          <AskSection ref={askRef} llmConfigured={d.teardown.llmConfigured} changesReady={d.changes.ready} focus={askFocus} onClearFocus={() => setAskFocus(null)}
+            adName={(id) => rowById.get(id)?.ad.name} onOpenAd={(id) => { const r = rowById.get(id); if (r) setSelected(r); }} />
+        )}
+        {d && <DoneActionsSection done={d.doneActions} />}
+        {d && !!d.leaderboard.length && (
+          <section className="mt-10 border-t border-line pt-6" data-testid="perf-make-more">
+            <button type="button" onClick={() => setPrefs({ perfMakeMoreOpen: !prefs.perfMakeMoreOpen })} aria-expanded={prefs.perfMakeMoreOpen}
+              className="flex w-full items-center gap-2 text-left">
+              <ChevronRight className={cn("size-4 text-fg-muted transition-transform", prefs.perfMakeMoreOpen && "rotate-90")} aria-hidden />
+              <span className="text-base font-semibold text-fg">Make more winners</span>
+              <span className="text-xs text-fg-muted">Scripts from winners · briefings · winning patterns</span>
+            </button>
+            {prefs.perfMakeMoreOpen && (
+              <div className="-mt-2">
+                <ScriptSuggestions llmConfigured={d.teardown.llmConfigured} winners={counts.winners} />
+                <BriefingsSection llmConfigured={d.teardown.llmConfigured} />
+                <PatternsSection teardown={d.teardown} onRun={runTeardowns} />
+              </div>
+            )}
+          </section>
         )}
       </div>
-      {selected && d && <AdDialog row={selected} projects={d.projects} teardownEnabled={d.teardown.llmConfigured} onClose={() => setSelected(null)} />}
+      {selected && d && <AdDialog row={selected} projects={d.projects} teardownEnabled={d.teardown.llmConfigured} onClose={() => setSelected(null)}
+        onAsk={d.teardown.llmConfigured ? () => { setAskFocus({ adId: selected.adId, name: selected.ad.name }); setSelected(null); setTimeout(() => askRef.current?.focus(), 50); } : undefined} />}
     </div>
   );
 }
@@ -256,6 +287,7 @@ function Leaderboard({ rows, sort, onSort, onOpen }: { rows: LeaderboardRow[]; s
                   {r.ad.campaignName && <><span>·</span><span className="truncate">{r.ad.campaignName}</span></>}
                   {r.confidence === "low" && <><span>·</span><span title="Below 1,000 impressions or €20 spend; excluded from winner picks">low volume</span></>}
                 </div>
+                {r.diagnosis && <DiagnosisLine d={r.diagnosis} />}
               </td>
               <td className="tabular px-2 py-2 text-right font-semibold text-fg">{r.score.toFixed(2)}</td>
               <td className="tabular px-2 py-2 text-right">{money(r.spend)}</td>
@@ -280,7 +312,7 @@ function Leaderboard({ rows, sort, onSort, onOpen }: { rows: LeaderboardRow[]; s
   );
 }
 
-function AdDialog({ row, projects, teardownEnabled, onClose }: { row: LeaderboardRow; projects: Array<{ id: string; title: string }>; teardownEnabled: boolean; onClose: () => void }) {
+function AdDialog({ row, projects, teardownEnabled, onClose, onAsk }: { row: LeaderboardRow; projects: Array<{ id: string; title: string }>; teardownEnabled: boolean; onClose: () => void; onAsk?: () => void }) {
   const client = useQueryClient();
   const series = useAdSeries(row.adId);
   const teardown = useTeardown(row.adId);
@@ -321,7 +353,7 @@ function AdDialog({ row, projects, teardownEnabled, onClose }: { row: Leaderboar
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }} title={row.ad.name} size="lg"
       description={`${PLATFORM_LABEL[row.ad.platform]}${row.ad.campaignName ? ` · ${row.ad.campaignName}` : ""}${row.ad.adsetName ? ` · ${row.ad.adsetName}` : ""} · ${row.ad.firstSeen} → ${row.ad.lastSeen}`}
-      footer={<><Button variant="ghost" onClick={onClose}>Close</Button><Button variant="primary" loading={saving} onClick={save} disabled={(row.ad.projectId ?? "") === projectId}>Save link</Button></>}>
+      footer={<>{onAsk && <Button variant="ghost" className="mr-auto" onClick={onAsk} data-testid="perf-ask-about-ad"><MessageCircleQuestion /> Ask about this ad</Button>}<Button variant="ghost" onClick={onClose}>Close</Button><Button variant="primary" loading={saving} onClick={save} disabled={(row.ad.projectId ?? "") === projectId}>Save link</Button></>}>
       <div className="space-y-5">
         <div className="flex flex-wrap gap-2">
           {row.isWinner && <Badge tone="success"><Trophy className="size-3" /> Winner · top of its account</Badge>}
@@ -329,6 +361,7 @@ function AdDialog({ row, projects, teardownEnabled, onClose }: { row: Leaderboar
           {row.isFatigued && <Badge tone="warning"><TrendingDown className="size-3" /> Fatigued · 7-day hook rate or CTR fell over 30%</Badge>}
           {row.confidence === "low" && <Badge tone="neutral">Low volume · not eligible for winner/loser flags</Badge>}
         </div>
+        <DiagnosisPanel row={row} />
         <dl className="grid grid-cols-3 gap-x-4 gap-y-2 rounded-lg border border-line bg-subtle p-3 sm:grid-cols-4">
           {stats.map(([k, v]) => <div key={k}><dt className="text-[11px] text-fg-muted uppercase">{k}</dt><dd className="tabular text-sm font-medium text-fg">{v}</dd></div>)}
         </dl>
