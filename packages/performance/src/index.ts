@@ -13,3 +13,4 @@ export * from "./suggest.js";
 export * from "./outcomes.js";
 export * from "./teardown-runner.js";
 export * from "./connections.js";
+export * from "./diagnose.js";

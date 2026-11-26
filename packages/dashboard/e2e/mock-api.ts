@@ -220,9 +220,16 @@ export async function mockApi(page: Page) {
       return json({
         accounts: [{ id: "meta:1", platform: "meta", externalId: "1", name: "Meta (CSV import)", status: "csv", lastSyncAt: "2026-10-30T08:00:00Z" }],
         leaderboard: [
-          { ...score("meta:1", { score: 1.2, percentile: 1, isWinner: true, hookRate: 0.38 }), ad: ad("meta:1", "proj_1_h1_c1_9x16", "proj_1"), projectTitle: "Workday planning" },
-          { ...score("meta:2", { score: -1.1, percentile: 0, isLoser: true, hookRate: 0.11 }), ad: ad("meta:2", "Old creative") },
-          { ...score("meta:3", { score: 0.1, confidence: "low", impressions: 300, spend: 4 }), ad: ad("meta:3", "Tiny test") },
+          { ...score("meta:1", { score: 1.2, percentile: 1, isWinner: true, hookRate: 0.38 }), ad: ad("meta:1", "proj_1_h1_c1_9x16", "proj_1"), projectTitle: "Workday planning",
+            diagnosis: { verdict: "strong", fix: "clone", strongStages: ["hook"], summary: "Above average on hook with no weak stage → scale it and brief more ads like it.", stages: [
+              { stage: "hook", value: 0.38, baseline: 0.18, ratio: 2.1, level: "strong" }, { stage: "hold", value: 0.3, baseline: 0.3, ratio: 1, level: "ok" },
+              { stage: "ctr", value: 0.015, baseline: 0.015, ratio: 1, level: "ok" }, { stage: "cpa", value: 30, baseline: 30, ratio: 1, level: "ok" }] } },
+          { ...score("meta:2", { score: -1.1, percentile: 0, isLoser: true, hookRate: 0.11 }), ad: ad("meta:2", "Old creative"),
+            diagnosis: { verdict: "weak_hook", fix: "new_hook", weakStage: "hook", strongStages: [], summary: "Weak hook (0.4× avg) → write a new hook, keep body and CTA.", stages: [
+              { stage: "hook", value: 0.11, baseline: 0.3, ratio: 0.4, level: "weak" }, { stage: "hold", value: 0.3, baseline: 0.3, ratio: 1, level: "ok" },
+              { stage: "ctr", value: 0.015, baseline: 0.015, ratio: 1, level: "ok" }, { stage: "cpa", value: 30, baseline: 30, ratio: 1, level: "ok" }] } },
+          { ...score("meta:3", { score: 0.1, confidence: "low", impressions: 300, spend: 4 }), ad: ad("meta:3", "Tiny test"),
+            diagnosis: { verdict: "needs_data", fix: "wait", strongStages: [], needs: { impressions: 700, spend: 16 }, summary: "Too early to judge: needs ~€16 more spend and ~700 more impressions.", stages: [] } },
         ],
         imports: [{ file: "meta-october.csv", platform: "meta", rows: 90, importedAt: "2026-10-30T08:00:00Z" }],
         inbox: { dir: "data/performance/inbox", files: ["meta-october.csv"] }, latestMetricDate: "2026-10-30",
@@ -283,6 +290,9 @@ export async function mockApi(page: Page) {
       });
     }
     if (method === "POST" && (m = path.match(/^\/api\/performance\/patterns\/([^/]+)\/toggle$/))) return json({ ok: true, disabled: (body as { disabled?: boolean }).disabled !== false });
+    if (method === "GET" && (m = path.match(/^\/api\/performance\/ads\/([^/]+)\/brief$/))) {
+      return json({ brief: `Vorlage: „${decodeURIComponent(m[1])}“ · Aufgabe: ${url.searchParams.get("fix") ?? "default"}` });
+    }
     if (method === "GET" && (m = path.match(/^\/api\/performance\/ads\/([^/]+)\/teardown$/))) {
       if (m[1] !== "meta%3A1" && m[1] !== "meta:1") return json({ error: "No teardown yet" }, 404);
       return json({

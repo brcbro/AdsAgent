@@ -1,7 +1,7 @@
 import type {
   AgentJob, AgentSession, AgentSessionSummary, AgentState, ScriptCheck, WorkerInfo, AvatarPage, AvatarVoice, HeyGenVoice, LibraryImportReport, LibraryStorage, BrollClip, BrollImportResult, BrollIngestState, CaptionPreset, MusicTrack,
   Project, ProjectDraft, RenderStatus, RenderVersion, StudioConfig,
-  AdSeriesPoint, KbBriefing, MetaConnection, MetaConnectionInput, MetaConnectionTest, PatternsResponse, PerformanceOverview, PlatformAd, ProjectPerformance,
+  AdSeriesPoint, DiagnosisFix, KbBriefing, MetaConnection, MetaConnectionInput, MetaConnectionTest, PatternsResponse, PerformanceOverview, PlatformAd, ProjectPerformance,
   Suggestion, SuggestionKind, SyncReport, Teardown, TeardownReport,
 } from "./types";
 
@@ -161,6 +161,7 @@ export const api = {
     request<{ generated: Array<{ file: string; id: string; angle: string; hookConcepts: string[]; usedPatternIds: string[] }> }>("/api/performance/briefings", { json: body }),
   suggestionAction: (id: string, action: "accept" | "dismiss" | "reopen") => request<{ ok: true }>(`/api/performance/suggestions/${enc(id)}/${action}`, { json: {} }),
   togglePattern: (id: string, disabled: boolean) => request<{ ok: true; disabled: boolean }>(`/api/performance/patterns/${enc(id)}/toggle`, { json: { disabled } }),
+  adBrief: (adId: string, fix?: DiagnosisFix) => request<{ brief: string }>(`/api/performance/ads/${enc(adId)}/brief${fix ? `?fix=${fix}` : ""}`),
   teardown: (adId: string) => request<Teardown>(`/api/performance/ads/${enc(adId)}/teardown`),
   runTeardowns: (adIds?: string[]) => request<TeardownReport>("/api/performance/teardowns/run", { json: adIds ? { adIds } : {} }),
   performanceSettings: (body: { nightlyEnabled?: boolean; teardownAuto?: boolean; teardownMaxPerRun?: number }) => request<{ ok: true; nightlyEnabled: boolean; teardownAuto: boolean; teardownMaxPerRun: number }>("/api/performance/settings", { json: body }),

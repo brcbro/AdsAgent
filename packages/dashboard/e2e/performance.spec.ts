@@ -151,3 +151,41 @@ test("Meta connections: the dialog lists .env and saved connections, tests a tok
   await expect(rows.nth(2)).toContainText("Client C");
   expect(api.unexpected).toEqual([]);
 });
+
+test("each ad shows a one-line diagnosis; the dialog shows the funnel and turns the fix into an Agent brief", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/performance");
+  const rows = page.getByTestId("perf-leaderboard").locator("tbody tr");
+  await expect(rows.first().getByTestId("perf-diagnosis")).toHaveText(/scale it and brief more ads like it/);
+  await expect(rows.nth(1).getByTestId("perf-diagnosis")).toHaveText(/Too early to judge: needs ~€16 more spend/);
+  await expect(rows.nth(2).getByTestId("perf-diagnosis")).toHaveAttribute("data-verdict", "weak_hook");
+
+  // The low-volume ad has nothing to act on yet.
+  await rows.nth(1).click();
+  let panel = page.getByRole("dialog").getByTestId("perf-diagnosis-panel");
+  await expect(panel).toContainText("Too early to judge");
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).first().click();
+
+  // The loser's bottleneck is the hook; the fix opens the Agent with a hook brief.
+  await rows.nth(2).click();
+  panel = page.getByRole("dialog").getByTestId("perf-diagnosis-panel");
+  await expect(panel.locator('[data-stage="hook"]')).toHaveAttribute("data-level", "weak");
+  await expect(panel.locator('[data-stage="hook"]')).toContainText("0.4× avg");
+  await expect(panel.getByTestId("perf-fix-clone")).toHaveCount(0);
+  await panel.getByTestId("perf-fix-new_hook").click();
+  await expect(page).toHaveURL(/\/agent/);
+  expect(api.calls.some((c) => c.method === "GET" && /\/api\/performance\/ads\/meta(%3A|:)2\/brief/.test(c.path))).toBe(true);
+  await expect(page.locator("#agent-brief")).toHaveValue(/Aufgabe: new_hook/);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("a winner's dialog offers Write a brief like this", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/performance");
+  await page.getByTestId("perf-leaderboard").locator("tbody tr").first().click();
+  const panel = page.getByRole("dialog").getByTestId("perf-diagnosis-panel");
+  await expect(panel.locator('[data-stage="hook"]')).toHaveAttribute("data-level", "strong");
+  await panel.getByRole("button", { name: "Write a brief like this" }).click();
+  await expect(page.locator("#agent-brief")).toHaveValue(/Aufgabe: clone/);
+});

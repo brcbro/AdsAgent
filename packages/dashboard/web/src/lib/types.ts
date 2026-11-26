@@ -296,7 +296,16 @@ export interface LeaderboardRow {
   adId: string; windowDays: number; impressions: number; spend: number;
   hookRate?: number; holdRate?: number; ctr?: number; cpc?: number; cpa?: number; roas?: number; completionRate?: number;
   score: number; percentile: number; isWinner: boolean; isLoser: boolean; isFatigued: boolean; confidence: "low" | "medium" | "high"; computedAt: string;
-  ad: PlatformAd; projectTitle?: string;
+  ad: PlatformAd; projectTitle?: string; diagnosis?: AdDiagnosis;
+}
+export type FunnelStage = "hook" | "hold" | "ctr" | "cpa";
+export type DiagnosisFix = "new_hook" | "pacing" | "new_cta" | "landing_page" | "clone" | "wait";
+/** Why an ad wins or loses: each funnel stage against the account, the bottleneck, and the fix. */
+export interface AdDiagnosis {
+  verdict: "needs_data" | "no_baseline" | "fatigued" | "weak_hook" | "weak_hold" | "weak_ctr" | "weak_cpa" | "strong" | "on_par";
+  fix: DiagnosisFix;
+  stages: Array<{ stage: FunnelStage; value?: number; baseline?: number; ratio?: number; level: "strong" | "ok" | "weak" | "unknown" }>;
+  weakStage?: FunnelStage; strongStages: FunnelStage[]; summary: string; needs?: { impressions: number; spend: number };
 }
 export interface PlatformSummary {
   platform: AdPlatform; accounts: number; ads: number; eligible: number; winners: number; losers: number; fatigued: number; spend: number;

@@ -5,8 +5,8 @@ import { ADS_DIR, REPO_ROOT } from "@ai-ads/core";
 import {
   COMPETITORS_DIR, CREATIVES_DIR, ENV_CONNECTION_ID, GoogleAdsAdapter, INBOX_DIR, MetaAdapter, PerformanceStore, googleConfigFromEnv, loadKbForPrompt,
   evaluateOutcomes, metaAdapters, metaConfigFor, metaConnections, normalizationReport, normalizeConnectionInput, projectSuggestionsFor, redactConnection,
-  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks,
-  type AdScore, type MetaConnectionInput, type PlatformAd, type SuggestionKind, type SyncReport, type TeardownReport,
+  refreshSuggestions, runTeardowns, snapshotFor, startNightlySync, syncAll, winningHooks, diagnoseAll, briefFromAd,
+  type AdDiagnosis, type AdScore, type DiagnosisFix, type MetaConnectionInput, type PlatformAd, type SuggestionKind, type SyncReport, type TeardownReport,
 } from "@ai-ads/performance";
 import { generateAndSaveBriefings, listKbBriefings } from "../../../pipeline/src/briefings-from-kb.js";
 import { suggestPerformanceScripts } from "../../../pipeline/src/performance-scripts.js";
@@ -15,7 +15,10 @@ import { llmConfigured, teardownDeps } from "../teardown-deps.js";
 export interface LeaderboardRow extends AdScore {
   ad: PlatformAd;
   projectTitle?: string;
+  diagnosis?: AdDiagnosis;
 }
+
+const FIXES: DiagnosisFix[] = ["new_hook", "pacing", "new_cta", "landing_page", "clone", "wait"];
 
 function projectTitles(): Map<string, string> {
   const titles = new Map<string, string>();
@@ -125,10 +128,13 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
 
   app.get("/api/performance/overview", (_req, res) => {
     const titles = projectTitles();
-    const adsById = new Map(store.ads().map((a) => [a.id, a]));
-    const leaderboard: LeaderboardRow[] = store.scores().flatMap((s) => {
+    const ads = store.ads();
+    const adsById = new Map(ads.map((a) => [a.id, a]));
+    const scores = store.scores();
+    const diagnoses = diagnoseAll(scores, ads);
+    const leaderboard: LeaderboardRow[] = scores.flatMap((s) => {
       const ad = adsById.get(s.adId);
-      return ad ? [{ ...s, ad, projectTitle: ad.projectId ? titles.get(ad.projectId) : undefined }] : [];
+      return ad ? [{ ...s, ad, projectTitle: ad.projectId ? titles.get(ad.projectId) : undefined, diagnosis: diagnoses.get(s.adId) }] : [];
     });
     let inboxFiles: string[] = [];
     try { inboxFiles = fs.readdirSync(INBOX_DIR).filter((f) => /\.(csv|tsv)$/i.test(f)); } catch { /* inbox not created yet */ }
@@ -270,6 +276,17 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
   });
 
   app.get("/api/performance/projects", (_req, res) => { res.json(store.projectSummaries()); });
+
+  /** A German Agent brief from the ad, its diagnosis and its teardown; ?fix= picks the task (default: the diagnosis' own fix). */
+  app.get("/api/performance/ads/:id/brief", (req, res) => {
+    const ad = store.ad(req.params.id);
+    const scores = store.scores();
+    const score = scores.find((s) => s.adId === req.params.id);
+    if (!ad || !score) { res.status(404).json({ error: "Ad not found" }); return; }
+    const fix = typeof req.query.fix === "string" && (FIXES as string[]).includes(req.query.fix) ? (req.query.fix as DiagnosisFix) : undefined;
+    const diagnosis = diagnoseAll(scores, store.ads()).get(ad.id)!;
+    res.json({ brief: briefFromAd({ ad, score, diagnosis, teardown: store.teardown(ad.id), fix }) });
+  });
 
   app.get("/api/performance/ads/:id/series", (req, res) => {
     const ad = store.ad(req.params.id);

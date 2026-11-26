@@ -10,6 +10,7 @@ import { PatternsSection } from "./PatternsSection";
 import { BriefingsSection } from "./BriefingsSection";
 import { ScriptSuggestions } from "./ScriptSuggestions";
 import { MetaConnectionsDialog } from "./MetaConnectionsDialog";
+import { DiagnosisLine, DiagnosisPanel } from "./Diagnosis";
 import type { AdPlatform, LeaderboardRow, NormalizationReport, PerformanceOverview, SyncReport, Teardown } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -256,6 +257,7 @@ function Leaderboard({ rows, sort, onSort, onOpen }: { rows: LeaderboardRow[]; s
                   {r.ad.campaignName && <><span>·</span><span className="truncate">{r.ad.campaignName}</span></>}
                   {r.confidence === "low" && <><span>·</span><span title="Below 1,000 impressions or €20 spend; excluded from winner picks">low volume</span></>}
                 </div>
+                {r.diagnosis && <DiagnosisLine d={r.diagnosis} />}
               </td>
               <td className="tabular px-2 py-2 text-right font-semibold text-fg">{r.score.toFixed(2)}</td>
               <td className="tabular px-2 py-2 text-right">{money(r.spend)}</td>
@@ -329,6 +331,7 @@ function AdDialog({ row, projects, teardownEnabled, onClose }: { row: Leaderboar
           {row.isFatigued && <Badge tone="warning"><TrendingDown className="size-3" /> Fatigued · 7-day hook rate or CTR fell over 30%</Badge>}
           {row.confidence === "low" && <Badge tone="neutral">Low volume · not eligible for winner/loser flags</Badge>}
         </div>
+        <DiagnosisPanel row={row} />
         <dl className="grid grid-cols-3 gap-x-4 gap-y-2 rounded-lg border border-line bg-subtle p-3 sm:grid-cols-4">
           {stats.map(([k, v]) => <div key={k}><dt className="text-[11px] text-fg-muted uppercase">{k}</dt><dd className="tabular text-sm font-medium text-fg">{v}</dd></div>)}
         </dl>
