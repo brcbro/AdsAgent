@@ -137,3 +137,29 @@ test("Runner tears down winners and losers, respects the LLM cap, picks up compe
   assert.equal(typeof loadKbForPrompt(store), "string");
   store.close(); fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("A failed re-classify keeps the existing good teardown and only records the error", async () => {
+  const store = new PerformanceStore(":memory:");
+  store.upsertAd({ id: "meta:1", accountId: "meta:1", platform: "meta", externalId: "1", name: "proj_1_h1", projectId: "proj_1", firstSeen: "2026-10-01", lastSeen: "2026-10-20" });
+  store.replaceScores([score("meta:1", 1, { isWinner: true })]);
+  let script = "Alter Text";
+  let fail = false;
+  const deps = {
+    classify: (async () => { if (fail) throw new Error("LLM down"); return { structure: structure(), model: "m" }; }) as StructureClassifier,
+    loadProject: (id: string) => ({ id, title: id, scriptDe: script, fullAvatar: true }),
+    competitorsDir: path.join(os.tmpdir(), "no-competitors-" + process.pid),
+  };
+  await runTeardowns(store, deps, { adIds: ["meta:1"] });
+  const good = store.teardown("meta:1")!;
+  assert.equal(good.status, "done");
+  script = "Neuer Text"; fail = true;
+  const r = await runTeardowns(store, deps, { adIds: ["meta:1"] });
+  assert.equal(r.errors, 1);
+  const kept = store.teardown("meta:1")!;
+  assert.equal(kept.status, "done"); assert.deepEqual(kept.structure, good.structure); assert.equal(kept.transcriptHash, good.transcriptHash, "old hash kept so the next run retries");
+  assert.equal(kept.error, "LLM down");
+  fail = false;
+  await runTeardowns(store, deps, { adIds: ["meta:1"] });
+  assert.equal(store.teardown("meta:1")?.transcriptDe, "Neuer Text"); assert.equal(store.teardown("meta:1")?.error, undefined);
+  store.close();
+});

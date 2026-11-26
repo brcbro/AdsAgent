@@ -85,7 +85,7 @@ export function PatternsSection({ teardown, onRun }: { teardown: TeardownState; 
               <li key={h.adId} className="flex items-start gap-2 text-sm">
                 <Badge tone="neutral" className="mt-0.5 shrink-0">{h.hookType ?? "hook"}</Badge>
                 <span className="text-fg">„{h.hookText}“</span>
-                <span className="ml-auto shrink-0 text-xs text-fg-muted" title={h.adName}>top {Math.round((1 - h.percentile) * 100)}%</span>
+                <span className="ml-auto shrink-0 text-xs text-fg-muted" title={h.adName}>top {Math.max(1, Math.round((1 - h.percentile) * 100))}%</span>
               </li>
             ))}
           </ul>

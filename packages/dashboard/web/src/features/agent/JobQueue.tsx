@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { AlertTriangle, Check, CheckCircle2, Clapperboard, MessageSquare, MessageSquareWarning, RotateCw, X } from "lucide-react";
@@ -30,6 +30,10 @@ export function JobQueue({ jobs, totalJobs, sessionId, liveSessions, workerRunni
   const [older, setOlder] = useState<AgentJob[]>([]);
   const [chatTotal, setChatTotal] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
+  // Older pages are fetched with offset = rows already shown in one scope. Pages loaded for another
+  // scope or chat aren't a prefix of this list, so the offset would skip jobs: drop them on a switch.
+  const generation = useRef(0);
+  useEffect(() => { generation.current++; setOlder([]); setLoading(false); }, [scope, sessionId]);
 
   // Older pages loaded on demand sit behind the live list; live rows win when both carry a job.
   const known = useMemo(() => {
@@ -43,15 +47,17 @@ export function JobQueue({ jobs, totalJobs, sessionId, liveSessions, workerRunni
   const hasMore = inScope.length < total;
 
   async function loadOlder() {
+    const gen = generation.current;
     setLoading(true);
     try {
       const res = await api.agentJobs({ sessionId: scope === "chat" ? sessionId : undefined, offset: inScope.length, limit: PAGE });
+      if (gen !== generation.current) return;
       setOlder((prev) => [...prev, ...res.jobs]);
       if (scope === "chat" && sessionId) setChatTotal((t) => ({ ...t, [sessionId]: res.total }));
     } catch (err) {
-      toast.error("Couldn't load older jobs", { description: errorMessage(err) });
+      if (gen === generation.current) toast.error("Couldn't load older jobs", { description: errorMessage(err) });
     } finally {
-      setLoading(false);
+      if (gen === generation.current) setLoading(false);
     }
   }
 

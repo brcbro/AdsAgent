@@ -146,7 +146,8 @@ function VersionRow({ version, label, latest, previewing, checked, onPreview, on
     if (!ok) return;
     setRestoring(true);
     try {
-      await draft.saveNow();
+      // Save pending edits first; if that fails, stop, or the next autosave would write them over the restored version.
+      if (!(await draft.saveNow())) return;
       const result = await api.restoreVersion(project.id, version.id);
       client.setQueryData(keys.project(project.id), result.project);
       client.setQueryData<Project[]>(keys.projects, (list) => list?.map((p) => (p.id === project.id ? result.project : p)));

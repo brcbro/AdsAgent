@@ -246,3 +246,53 @@ test("on a phone nothing scrolls sideways: the header fits title, New chat and J
   }
   expect(api.unexpected).toEqual([]);
 });
+
+test("the script review's revision note stays with its chat, and a double Enter sends one revision", async ({ page }) => {
+  const api = await mockApi(page);
+  const review = api.data.agent.jobs.find((j) => j.id === "job_review")!;
+  api.data.agent.jobs.push({ ...review, id: "job_review_3", sessionId: "chat_3", projectId: "agent_review_3", title: "Second review",
+    scriptDe: "Ein zweites Skript für die Prüfung, lang genug für den Test." } as typeof review);
+  // Slow revision replies, so a second Enter lands while the first request is still in flight.
+  await page.route(/\/api\/agent\/sessions\/[^/]+\/messages$/, async (route) => {
+    await new Promise((r) => setTimeout(r, 600));
+    await route.fallback();
+  });
+
+  await page.goto("/agent/chat_2");
+  const panel = page.getByTestId("script-review");
+  await panel.getByRole("button", { name: "Ask for changes" }).click();
+  await panel.getByLabel("What should the agent change?").fill("Kürzerer Hook");
+
+  // Another chat with its own script under review starts clean.
+  const title = page.getByRole("heading", { level: 1 }).getByRole("button");
+  await title.click();
+  await page.getByRole("dialog", { name: "Chats" }).getByRole("button", { name: /New agent chat/ }).click();
+  await expect(page).toHaveURL(/\/agent\/chat_3$/);
+  await expect(panel.getByLabel("German script")).toHaveValue(/Ein zweites Skript/);
+  await expect(panel.getByTestId("revise-box")).toHaveCount(0);
+
+  await panel.getByRole("button", { name: "Ask for changes" }).click();
+  const note = panel.getByLabel("What should the agent change?");
+  await expect(note).toHaveValue("");
+  await note.fill("Direkter Einstieg");
+  await note.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(panel.getByTestId("revise-box")).toHaveCount(0, { timeout: 5000 });
+  expect(api.calls.filter((c) => c.method === "POST" && c.path === "/api/agent/sessions/chat_3/messages")).toHaveLength(1);
+  expect(api.unexpected).toEqual([]);
+});
+
+test("Request changes starts with an empty note after Cancel", async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto("/agent/chat_1");
+  await page.getByRole("log").getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Request changes" }).click();
+  const dialog = page.getByRole("dialog", { name: "Request changes" });
+  await dialog.getByLabel("What should change").fill("Not this");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("log").getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Request changes" }).click();
+  await expect(dialog.getByLabel("What should change")).toHaveValue("");
+  expect(api.unexpected).toEqual([]);
+});

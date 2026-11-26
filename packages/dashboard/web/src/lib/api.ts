@@ -169,7 +169,9 @@ export const api = {
   performanceSettings: (body: { nightlyEnabled?: boolean; teardownAuto?: boolean; teardownMaxPerRun?: number }) => request<{ ok: true; nightlyEnabled: boolean; teardownAuto: boolean; teardownMaxPerRun: number }>("/api/performance/settings", { json: body }),
   projectPerformance: () => request<Record<string, ProjectPerformance>>("/api/performance/projects"),
   adSeries: (adId: string) => request<{ ad: PlatformAd; series: AdSeriesPoint[] }>(`/api/performance/ads/${enc(adId)}/series`),
-  linkAd: (adId: string, projectId: string | null) => request<{ ok: true; ad: PlatformAd }>(`/api/performance/ads/${enc(adId)}/link`, { json: { projectId } }),
+  /** variantKey: keep the ad's variant when re-saving its link to the same project (omit to clear it). */
+  linkAd: (adId: string, projectId: string | null, variantKey?: string) =>
+    request<{ ok: true; ad: PlatformAd }>(`/api/performance/ads/${enc(adId)}/link`, { json: { projectId, variantKey } }),
   refreshAvatars: () => request<{ total: number; privateCount: number; privateError?: string; defaultRepaired: boolean; defaultAvatarId: string }>("/api/avatars/refresh", { json: {} }),
   agentSession: (id: string) => request<AgentSession>(`/api/agent/sessions/${enc(id)}`),
   archivedSessions: () => request<AgentSessionSummary[]>("/api/agent/sessions?archived=1"),

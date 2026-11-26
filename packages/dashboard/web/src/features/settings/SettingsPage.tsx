@@ -166,7 +166,8 @@ function LibraryStorageCard() {
       description: <>Adds the clips, previews, catalog and music from <strong className="font-semibold text-fg">{file.name}</strong> ({mb(file.size)}) to this dashboard's Library. Files with the same name are replaced by the imported version; nothing is deleted.</>,
       confirmLabel: "Import Library",
     });
-    if (!ok) return;
+    // Cancelled: clear the picker so choosing the same file again fires a change event.
+    if (!ok) { if (picker.current) picker.current.value = ""; return; }
     setUpload({ sent: 0, total: file.size, merging: false });
     try {
       const r = await api.importLibrary(file, (sent, total) => setUpload({ sent, total, merging: sent >= total }));

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
@@ -34,6 +34,8 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
   const services = useStudioConfig().data?.services;
   const renderStatus = useRenderStatus().data;
   const [running, setRunning] = useState<RenderAction | "stop" | null>(null);
+  // Set synchronously, so a second click or Ctrl+Enter during the spend confirm can't start a second render.
+  const starting = useRef(false);
 
   const d = draft.draft;
   const otherRender = !!renderStatus?.rendering && renderStatus.projectId !== project?.id;
@@ -71,11 +73,21 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
   }
 
   async function run(action: RenderAction) {
-    if (!project || reasons[action]) return;
+    if (!project || reasons[action] || running || starting.current) return;
     const meta = draft.merged();
     if (!meta) return;
-    if (!(await confirmSpend(action))) return;
-    setRunning(action);
+    starting.current = true;
+    try {
+      if (!(await confirmSpend(action))) return;
+      setRunning(action);
+      await start(action, meta);
+    } finally {
+      starting.current = false;
+    }
+  }
+
+  async function start(action: RenderAction, meta: Project) {
+    if (!project) return;
     try {
       await (action === "avatar" ? api.sendAvatar(project.id, meta) : api.applyEdits(project.id, meta));
       draft.markSubmitted();

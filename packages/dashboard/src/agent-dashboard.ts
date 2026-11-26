@@ -10,9 +10,12 @@ import { AgentStore, SCRIPT_MAX_CHARS, SCRIPT_MIN_CHARS, type AgentJob } from ".
 import { CHARS_PER_SECOND, estimateScriptSeconds } from "../../pipeline/src/agent-script.js";
 import { cachedAvatars } from "../../pipeline/src/avatar-catalog.js";
 import { checkScriptCompliance } from "../../pipeline/src/compliance.js";
-import { restoreCanceledRender, stopProcessTree } from "./render-state.js";
+import { asyncHandler } from "./http.js";
+import { MANUAL_RENDER_LOCK, removeManualRenderLock, restoreCanceledRender, stopProcessTree, writeManualRenderLock } from "./render-state.js";
 
 const JOB_PAGE = 50;
+/** The worker panel only ever shows the end of the log; reading more than this from disk per poll is wasted work. */
+const LOG_TAIL_BYTES = 256 * 1024;
 
 function reviewerName(): string {
   try { return os.userInfo().username; } catch { return "dashboard"; }
@@ -25,7 +28,6 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
   let closing = false;
   const workerInfo = { restarts: -1, startedAt: undefined as string | undefined, lastExit: undefined as string | undefined, lastExitCode: null as number | null };
   const logPath = path.join(REPO_ROOT, "data", "agent-queue", "worker.log");
-  const lockPath = path.join(REPO_ROOT, "data", "agent-queue", "manual-render.lock");
   const startWorker = () => {
     if (closing || worker || cancelingJob) return;
     const log = fs.openSync(logPath, "a");
@@ -45,16 +47,35 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
   function stopWorker() {
     return worker ? stopProcessTree(worker) : Promise.resolve();
   }
+  // Refreshes the lock while a manual render runs (startProduce writes it first, synchronously) and drops a leftover one.
   const timer = setInterval(() => {
-    if (manualBusy()) fs.writeFileSync(lockPath, String(Date.now()));
-    else if (fs.existsSync(lockPath)) fs.unlinkSync(lockPath);
-    startWorker();
+    try {
+      if (manualBusy()) writeManualRenderLock();
+      else if (fs.existsSync(MANUAL_RENDER_LOCK)) removeManualRenderLock();
+    } catch (err) { console.error(`[agent] render lock refresh failed: ${err instanceof Error ? err.message : String(err)}`); }
+    try { startWorker(); } catch (err) { console.error(`[agent] worker start failed: ${err instanceof Error ? err.message : String(err)}`); }
   }, 2000);
   const fail = (res: express.Response, err: unknown, status = 400) => res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
   /** Secrets never reach the browser: the worker already redacts env values, but the log may hold older lines. */
+  const readLogTail = (): string => {
+    let fd: number | undefined;
+    try {
+      fd = fs.openSync(logPath, "r");
+      const size = fs.fstatSync(fd).size;
+      const length = Math.min(size, LOG_TAIL_BYTES);
+      const buf = Buffer.alloc(length);
+      fs.readSync(fd, buf, 0, length, size - length);
+      const text = buf.toString("utf8");
+      // A cut-off first line is dropped when the file is longer than the window.
+      return length < size ? text.slice(text.indexOf("\n") + 1) : text;
+    } catch {
+      return ""; // missing, or locked by the worker on Windows
+    } finally {
+      if (fd !== undefined) try { fs.closeSync(fd); } catch { /* already closed */ }
+    }
+  };
   const tailLog = (lines: number) => {
-    if (!fs.existsSync(logPath)) return [];
-    const text = fs.readFileSync(logPath, "utf8");
+    const text = readLogTail();
     const all = text.split(/\r?\n/).filter(l => l && !/ExperimentalWarning|trace-warnings/.test(l));
     let out = all.slice(-lines).join("\n");
     for (const [key, value] of Object.entries(process.env)) if (/KEY|TOKEN|SECRET/.test(key) && value && value.length > 8) out = out.replaceAll(value, "[redacted]");
@@ -71,7 +92,7 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
     sessions: store.sessionSummaries(), jobs: store.jobs({ limit: JOB_PAGE }), totalJobs: store.jobCount(), workerRunning: !!worker,
     mode: "Claude → HeyGen v3 presenter + its own voice (ElevenLabs V4 engine) → B-roll → technical quality checks" }));
   app.get("/api/agent/worker", (req, res) => res.json({ running: !!worker, ...workerInfo, restarts: Math.max(0, workerInfo.restarts),
-    log: tailLog(Math.min(Number(req.query.lines ?? 80) || 80, 400)) }));
+    log: tailLog(Math.min(Math.max(Math.trunc(Number(req.query.lines ?? 80)) || 80, 1), 1000)) }));
   app.get("/api/agent/sessions", (req, res) => {
     if (req.query.archived === "1") return res.json(store.sessionSummaries(true));
     if (typeof req.query.q === "string") return res.json({ ids: store.searchSessions(req.query.q) });
@@ -166,7 +187,7 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
     }
     return result;
   };
-  app.post("/api/agent/jobs/:id/cancel", async (req, res) => { try { res.json(await cancel(req.params.id)); } catch (err) { fail(res, err); } });
+  app.post("/api/agent/jobs/:id/cancel", asyncHandler(async (req, res) => { try { res.json(await cancel(req.params.id)); } catch (err) { fail(res, err); } }));
   return {
     start: startWorker,
     active,

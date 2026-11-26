@@ -19,8 +19,11 @@ test("Ad outcomes compare the cited ad with its acceptance snapshot; a paused ad
   assert.equal(adOutcome(sug("refresh_hook"), snap, score("meta:1", { hookRate: 0.15, ctr: 0.01, cpa: 40 }), "now").status, "worse");
   const flat = adOutcome(sug("ad_to_scale"), snap, score("meta:1", { hookRate: 0.205, ctr: 0.0101, cpa: 41 }), "now");
   assert.equal(flat.status, "flat"); assert.match(flat.summary, /hook 20\.0% → 20\.5% · CTR 1\.0% → 1\.0% · CPA \+2% since 2026-10-01/);
-  assert.equal(adOutcome(sug("ad_to_kill"), snap, score("meta:1", { spend: 500.5 }), "now").status, "improved");
-  assert.equal(adOutcome(sug("ad_to_kill"), snap, score("meta:1", { spend: 700 }), "now").status, "flat");
+  // Pauses are judged on daily spend after the acceptance day, not on the rolling 30-day sum.
+  assert.equal(adOutcome(sug("ad_to_kill"), snap, score("meta:1", { spend: 500.5 }), "now", { lastSpendDate: "2026-10-01", latestMetricDate: "2026-10-20" }).status, "improved");
+  assert.equal(adOutcome(sug("ad_to_kill"), snap, score("meta:1", { spend: 700 }), "now", { lastSpendDate: "2026-10-19", latestMetricDate: "2026-10-20" }).status, "flat");
+  assert.equal(adOutcome(sug("ad_to_kill"), snap, undefined, "now", { latestMetricDate: "2026-10-20" }).status, "improved", "a paused ad that left the score window");
+  assert.equal(adOutcome(sug("ad_to_kill"), snap, score("meta:1"), "now", { lastSpendDate: "2026-10-01", latestMetricDate: "2026-10-01" }).status, "pending", "no data after the pause yet");
   assert.equal(adOutcome(sug("ad_to_scale"), snap, undefined, "now").status, "pending");
 });
 
@@ -61,5 +64,24 @@ test("evaluateOutcomes stores outcomes for accepted suggestions using the shared
   assert.deepEqual(stats.get("hook_type:loss_framed"), { won: 1, lost: 0, mixed: 0, pending: 0 });
   store.setSuggestionStatus("h1", "dismissed");
   assert.equal(store.suggestions({ status: ["dismissed"] })[0].outcome, undefined, "dismissing clears the outcome");
+  store.close();
+});
+
+test("A paused ad that keeps spending is not reported as paused, even when its 30-day spend fell", () => {
+  const store = new PerformanceStore(":memory:");
+  store.upsertAd({ id: "meta:1", accountId: "a", platform: "meta", externalId: "1", name: "loser", firstSeen: "2026-09-01", lastSeen: "2026-10-20" });
+  // Big spend early in the window, smaller but non-zero spend after the pause was accepted on 10-10.
+  const rows = [];
+  for (let d = 1; d <= 20; d++) rows.push({ adId: "meta:1", date: `2026-10-${String(d).padStart(2, "0")}`, impressions: 1000, spend: d <= 10 ? 50 : 5 });
+  store.upsertMetrics(rows);
+  store.replaceScores([score("meta:1", { spend: 300 })]);
+  store.replaceSuggestions([sug("ad_to_kill", { id: "k1", status: "open" })], { scope: "account" });
+  // Snapshot spend 600 > current 300: the old rolling-sum check called this "stopped".
+  store.setSuggestionStatus("k1", "accepted", { at: "2026-10-10T09:00:00Z", snapshot: snapshotFor(score("meta:1", { spend: 600 }), "2026-10-10T09:00:00Z") });
+  evaluateOutcomes(store, "2026-10-21T00:00:00Z");
+  assert.equal(store.suggestions({ status: ["accepted"] })[0].outcome?.status, "flat");
+  store.upsertMetrics(rows.filter((r) => r.date > "2026-10-10").map((r) => ({ ...r, spend: 0 })));
+  evaluateOutcomes(store, "2026-10-21T00:00:00Z");
+  assert.equal(store.suggestions({ status: ["accepted"] })[0].outcome?.status, "improved");
   store.close();
 });

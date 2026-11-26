@@ -74,7 +74,7 @@ export async function runTeardowns(store: PerformanceStore, deps: TeardownDeps, 
       if (willCall && report.llmCalls >= maxLlm) { report.skipped++; continue; }
       t = await teardownExternal({ adId, adName: ad.name, source: "external", videoPath, transcriptPath, projectId: ad.projectId }, { ...deps, classify }, existing);
     }
-    store.upsertTeardown(t);
+    saveTeardown(store, t, existing);
     report.items.push({ adId, status: t.status, error: t.error });
     if (t.status === "done") report.done++; else if (t.status === "needs_transcript") report.needsTranscript++; else report.errors++;
   }
@@ -86,7 +86,7 @@ export async function runTeardowns(store: PerformanceStore, deps: TeardownDeps, 
       const transcript = c.transcriptPath ? fs.readFileSync(c.transcriptPath, "utf8").trim() : existing?.transcriptDe;
       if (needsLlm(existing, transcript) && report.llmCalls >= maxLlm) { report.skipped++; continue; }
       const t = await teardownExternal({ ...c, source: "competitor" }, { ...deps, classify }, existing);
-      store.upsertTeardown(t);
+      saveTeardown(store, t, existing);
       report.items.push({ adId: c.adId, status: t.status, error: t.error });
       if (t.status === "done") report.done++; else if (t.status === "needs_transcript") report.needsTranscript++; else report.errors++;
     }
@@ -94,6 +94,15 @@ export async function runTeardowns(store: PerformanceStore, deps: TeardownDeps, 
 
   report.patterns = refreshPatterns(store, opts.now).length;
   return report;
+}
+
+/**
+ * A failed re-run (LLM or Whisper error) must not replace a teardown that already has a structure: the good one
+ * stays, with the error noted. Its old transcript hash is kept so the next run still sees the change and retries.
+ */
+function saveTeardown(store: PerformanceStore, t: Teardown, existing: Teardown | undefined) {
+  if (t.status === "error" && existing?.structure) store.upsertTeardown({ ...existing, error: t.error, updatedAt: t.updatedAt });
+  else store.upsertTeardown(t);
 }
 
 function hashOf(text: string): string {

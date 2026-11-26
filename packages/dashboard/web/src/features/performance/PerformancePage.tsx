@@ -336,7 +336,9 @@ function AdDialog({ row, projects, teardownEnabled, onClose, onAsk }: { row: Lea
   async function save() {
     setSaving(true);
     try {
-      await api.linkAd(row.adId, projectId || null);
+      // Same project: keep the variant the ad was matched to; a different project has other variants.
+      const keepVariant = projectId && projectId === row.ad.projectId ? row.ad.variantKey : undefined;
+      await api.linkAd(row.adId, projectId || null, keepVariant);
       await client.invalidateQueries({ queryKey: keys.performance });
       toast.success(projectId ? "Ad linked to project" : "Link removed");
       onClose();

@@ -106,3 +106,17 @@ test("the ingest lock is single-instance, takes over stale locks and respects th
     assert.equal(isManualRenderActive(render, Date.now() + LOCK_STALE_MS + 5_000), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("B-roll sync falls back to a file copy when Windows refuses symlinks (EPERM)", async () => {
+  const { linkOrCopy } = await import("./broll.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "broll-link-test-"));
+  try {
+    const src = path.join(dir, "clip.mp4"); fs.writeFileSync(src, "footage");
+    const denied = () => { throw Object.assign(new Error("operation not permitted"), { code: "EPERM" }); };
+    assert.equal(linkOrCopy(src, path.join(dir, "a.mp4"), denied), true);
+    assert.equal(fs.readFileSync(path.join(dir, "a.mp4"), "utf8"), "footage");
+    assert.equal(linkOrCopy(src, path.join(dir, "b.mp4"), () => {}), false, "a working symlink is not a copy");
+    const missing = () => { throw Object.assign(new Error("no such file"), { code: "ENOENT" }); };
+    assert.throws(() => linkOrCopy(src, path.join(dir, "c.mp4"), missing), /no such file/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

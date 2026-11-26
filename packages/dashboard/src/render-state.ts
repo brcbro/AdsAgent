@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -8,6 +9,18 @@ import { loadMetadata, saveMetadata } from "@ai-ads/pipeline";
 import { projectFile } from "./routes/projects.js";
 
 let stoppingRender: Promise<void> | undefined;
+
+/** While this file is fresh the agent worker and the B-roll classifier hold off (see agent-worker.ts / broll-classify.ts). */
+export const MANUAL_RENDER_LOCK = path.join(REPO_ROOT, "data", "agent-queue", "manual-render.lock");
+
+export function writeManualRenderLock(): void {
+  fs.mkdirSync(path.dirname(MANUAL_RENDER_LOCK), { recursive: true });
+  fs.writeFileSync(MANUAL_RENDER_LOCK, String(Date.now()));
+}
+
+export function removeManualRenderLock(): void {
+  try { fs.rmSync(MANUAL_RENDER_LOCK, { force: true }); } catch (err) { console.error(`[render] could not remove the render lock: ${(err as Error).message}`); }
+}
 
 export async function stopProcessTree(child: ChildProcess): Promise<void> {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
@@ -52,6 +65,7 @@ export const renderState = {
 };
 
 function clearRenderState(): void {
+  removeManualRenderLock();
   renderState.rendering = false;
   renderState.activeChild = null;
   renderState.activeProjectId = null;
@@ -74,14 +88,23 @@ export function startProduce(projectId: string, opts?: { skipHeygen?: boolean; s
 
   const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
   const cli = path.join(REPO_ROOT, "packages", "pipeline", "src", "produce-cli.ts");
+  // The lock is written before the child starts: the agent worker must never claim a job in the
+  // gap before the dashboard's 2 s refresher would have written it (two paid renders at once).
+  writeManualRenderLock();
   renderState.rendering = true;
   renderState.lastRenderError = null;
   renderState.activeProjectId = projectId;
   renderState.startedAt = new Date().toISOString();
   renderState.lastLine = null;
-  const child = spawn(process.execPath, ["--import", tsx, cli, ...args], {
-    cwd: REPO_ROOT, detached: process.platform !== "win32", windowsHide: true,
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(process.execPath, ["--import", tsx, cli, ...args], {
+      cwd: REPO_ROOT, detached: process.platform !== "win32", windowsHide: true,
+    });
+  } catch (err) {
+    clearRenderState();
+    throw err;
+  }
   renderState.activeChild = child;
   const finish = (code: number | null) => {
     if (renderState.activeChild !== child || stoppingRender) return;

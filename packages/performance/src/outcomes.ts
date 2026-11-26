@@ -29,17 +29,30 @@ export function snapshotFor(score: AdScore | undefined, at: string): KpiSnapshot
 const pct = (v?: number) => (v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const rel = (now?: number, then?: number) => (now === undefined || then === undefined || then === 0 ? undefined : now / then - 1);
 
-/** Compares a cited ad's current KPIs with the snapshot taken at acceptance. */
-export function adOutcome(s: Suggestion, snapshot: KpiSnapshot, current: AdScore | undefined, now: string): SuggestionOutcome {
+/**
+ * Compares a cited ad's current KPIs with the snapshot taken at acceptance. For a pause, `activity` is the ad's
+ * last day with spend and the latest metric date overall: rolling 30-day spend can't tell a paused ad from a running one.
+ */
+export function adOutcome(s: Suggestion, snapshot: KpiSnapshot, current: AdScore | undefined, now: string, activity: { lastSpendDate?: string; latestMetricDate?: string } = {}): SuggestionOutcome {
   const adId = s.exampleAdIds[0];
+  if (s.kind === "ad_to_kill") {
+    // Checked before the score: a paused ad drops out of the 30-day window and has no score at all.
+    const acceptedDay = (s.acceptedAt ?? snapshot.at).slice(0, 10);
+    if (!activity.latestMetricDate || activity.latestMetricDate <= acceptedDay) {
+      return { status: "pending", summary: "No data synced since it was paused yet.", measuredAt: now, adIds: adId ? [adId] : [] };
+    }
+    // The acceptance day itself can have spend from before the pause, so only later days count.
+    const stillSpending = !!activity.lastSpendDate && activity.lastSpendDate > acceptedDay;
+    return {
+      status: stillSpending ? "flat" : "improved",
+      summary: stillSpending ? `Still spending: last spend on ${activity.lastSpendDate}, after it was paused on ${acceptedDay}.` : "No further spend since it was paused.",
+      measuredAt: now, adIds: adId ? [adId] : [],
+    };
+  }
   if (!current) return { status: "pending", summary: "The cited ad has no fresh scores yet.", measuredAt: now, adIds: adId ? [adId] : [] };
   const hook = rel(current.hookRate, snapshot.hookRate), ctr = rel(current.ctr, snapshot.ctr), cpa = rel(current.cpa, snapshot.cpa);
   const parts = [hook !== undefined ? `hook ${pct(snapshot.hookRate)} → ${pct(current.hookRate)}` : undefined, ctr !== undefined ? `CTR ${pct(snapshot.ctr)} → ${pct(current.ctr)}` : undefined]
     .filter(Boolean).join(" · ");
-  if (s.kind === "ad_to_kill") {
-    const stopped = current.spend <= (snapshot.spend ?? 0) + 1;
-    return { status: stopped ? "improved" : "flat", summary: stopped ? "No further spend since it was paused." : `Still spending: €${current.spend.toFixed(0)} in the window (was €${(snapshot.spend ?? 0).toFixed(0)}).`, measuredAt: now, adIds: [adId] };
-  }
   // Scale / refresh / variant: better when hook or CTR rose and CPA did not rise.
   const better = ((hook ?? 0) > 0.05 || (ctr ?? 0) > 0.05) && (cpa === undefined || cpa <= 0.1);
   const worse = (hook ?? 0) < -0.1 || (ctr ?? 0) < -0.1 || (cpa ?? 0) > 0.2;
@@ -71,12 +84,15 @@ export function evaluateOutcomes(store: PerformanceStore, now = new Date().toISO
     if (sc) adsByProject.set(ad.projectId, [...(adsByProject.get(ad.projectId) ?? []), sc]);
   }
   const jobs = store.jobPatternUses();
+  const latestMetricDate = store.latestMetricDate();
+  const spend = store.spendActivity(latestMetricDate);
   let n = 0;
   for (const s of store.suggestions({ status: ["accepted"] })) {
     const acceptedAt = s.acceptedAt ?? s.createdAt;
     const outcome = s.kind === "hook" || s.kind === "angle" || s.kind === "cta"
       ? briefOutcome(s, acceptedAt, jobs, adsByProject, now)
-      : adOutcome(s, s.snapshot ?? snapshotFor(undefined, acceptedAt), s.exampleAdIds[0] ? byId.get(s.exampleAdIds[0]) : undefined, now);
+      : adOutcome(s, s.snapshot ?? snapshotFor(undefined, acceptedAt), s.exampleAdIds[0] ? byId.get(s.exampleAdIds[0]) : undefined, now,
+        { lastSpendDate: s.exampleAdIds[0] ? spend.get(s.exampleAdIds[0])?.lastSpendDate : undefined, latestMetricDate });
     store.setSuggestionOutcome(s.id, outcome);
     n++;
   }

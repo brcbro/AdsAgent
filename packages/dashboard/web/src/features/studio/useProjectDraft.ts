@@ -76,14 +76,15 @@ export function useProjectDraft(project: Project | undefined) {
   useEffect(() => {
     const id = project?.id;
     return () => {
-      if (id && stateRef.current === "dirty" && draftRef.current) void persist(id, draftRef.current, true);
+      // "error" too: a failed autosave still holds unsaved edits.
+      if (id && (stateRef.current === "dirty" || stateRef.current === "error") && draftRef.current) void persist(id, draftRef.current);
     };
   }, [project?.id, persist]);
 
   // Warn before closing the tab with unsaved edits.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (stateRef.current === "dirty" || stateRef.current === "saving") e.preventDefault();
+      if (stateRef.current !== "saved") e.preventDefault();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);

@@ -87,3 +87,20 @@ test("an explicit hook text decides where the hook ends, even with two sentences
   assert.equal(hookEnd(words, 30000, 6000, undefined, "Ganz anders hier.").from, "first sentence");
   assert.equal(hookEnd(words, 30000, 6000, [{ startMs: 3000, endMs: 3600 }]).snapped, false);
 });
+
+test("the hook's end is found when TTS expands words (KI → K I, 20% → 20 Prozent)", () => {
+  const script = "Kennst du das? KI handelt schneller als du. Dann lernst du, mit Regeln zu handeln.";
+  const hook = validHookText(script, "Kennst du das? KI handelt schneller als du.");
+  // ElevenLabs times the spoken form: "K I" is two words, so the written token count is off by one.
+  const spokenWords = proportionalWords("Kennst du das? K I handelt schneller als du. Dann lernst du, mit Regeln zu handeln.", 9000);
+  const end = hookEnd(spokenWords, 9000, 6000, [], hook);
+  assert.equal(end.from, "hook text");
+  assert.equal(end.ms, spokenWords[8].endMs + 150, "cut after the second sentence's 'du.', not at 'als' or the first 'du'");
+  // Written-form timings (HeyGen subtitles, estimates) still resolve to the same word.
+  const writtenWords = proportionalWords(script, 9000);
+  assert.equal(hookEnd(writtenWords, 9000, 6000, [], hook).ms, writtenWords[7].endMs + 150);
+  // Percent expansion: "20%" is spoken as "20 Prozent".
+  const pct = "Nur 20% halten durch. Der Rest gibt auf.";
+  const pctWords = proportionalWords("Nur 20 Prozent halten durch. Der Rest gibt auf.", 6000);
+  assert.equal(hookEnd(pctWords, 6000, 4000, [], validHookText(pct, "Nur 20% halten durch.")).ms, pctWords[4].endMs + 150);
+});

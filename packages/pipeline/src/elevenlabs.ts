@@ -3,6 +3,7 @@ import { WordTimestamp } from "@ai-ads/core";
 import { config } from "./config.js";
 import { proportionalWords } from "./timing.js";
 import { toSpokenGerman } from "./pronunciation.js";
+import { probeMediaDurationMs } from "./media-exec.js";
 
 const BASE = "https://api.elevenlabs.io";
 
@@ -18,6 +19,55 @@ export interface TtsResult {
   timestampSource: "elevenlabs" | "estimated";
 }
 
+/** What a narration take depends on; a saved take is reused only when all four match. */
+export type NarrationRequest = { scriptDe: string; modelId: string; voiceId: string; languageCode: string };
+
+export function narrationRequest(scriptDe: string): NarrationRequest {
+  return { scriptDe, modelId: config.elevenLabsModel(), voiceId: config.elevenLabsVoiceId(), languageCode: config.elevenLabsLanguage() };
+}
+
+export function voiceMatchesRequest(saved: { scriptDe?: string; modelId?: string; voiceId?: string; languageCode?: string },
+  request: NarrationRequest): boolean {
+  return saved.scriptDe === request.scriptDe && saved.modelId === request.modelId &&
+    saved.voiceId === request.voiceId && saved.languageCode === request.languageCode;
+}
+
+export function ttsPathFor(audioPath: string): string {
+  return audioPath.replace(/\.[^.]+$/, ".tts.json");
+}
+
+/**
+ * The saved take when it can be reused instead of buying a new one: the audio exists, its timings were
+ * written after it (a crash between the two would pair new audio with old timings), and the text, voice,
+ * model and language all match. Reusing the exact audio also lets HeyGen's checkpoint (keyed on the
+ * audio bytes) resume or reuse the avatar video instead of paying for another.
+ */
+export function reusableTts(
+  saved: unknown,
+  request: NarrationRequest,
+  audio: { exists: boolean; mtimeMs?: number },
+  timingsMtimeMs?: number,
+): TtsResult | undefined {
+  if (!audio.exists || !saved || typeof saved !== "object") return undefined;
+  const s = saved as Partial<TtsResult> & Partial<NarrationRequest>;
+  if (!voiceMatchesRequest(s, request)) return undefined;
+  if (!Array.isArray(s.words) || !s.words.length || !(Number(s.durationMs) > 0)) return undefined;
+  if (audio.mtimeMs !== undefined && timingsMtimeMs !== undefined && timingsMtimeMs + 1 < audio.mtimeMs) return undefined;
+  return { durationMs: Number(s.durationMs), words: s.words, timestampSource: s.timestampSource === "elevenlabs" ? "elevenlabs" : "estimated" };
+}
+
+/** Reads `<audio>.tts.json` next to `audioPath` and returns it when {@link reusableTts} accepts it. */
+export function loadReusableNarration(audioPath: string, request: NarrationRequest): TtsResult | undefined {
+  const timings = ttsPathFor(audioPath);
+  if (!fs.existsSync(audioPath) || !fs.existsSync(timings)) return undefined;
+  try {
+    return reusableTts(JSON.parse(fs.readFileSync(timings, "utf8")), request,
+      { exists: true, mtimeMs: fs.statSync(audioPath).mtimeMs }, fs.statSync(timings).mtimeMs);
+  } catch {
+    return undefined; // An unreadable cache means fresh narration.
+  }
+}
+
 // Audio first, avatar second: HeyGen is driven by this audio, so the German
 // voice is always ElevenLabs and the avatar length always matches the audio.
 export async function synthesize(text: string, outPath: string): Promise<TtsResult> {
@@ -31,8 +81,11 @@ export async function synthesize(text: string, outPath: string): Promise<TtsResu
     throw new Error(`Narration is ${spoken.length} characters; the limit per request is ${maxChars} (ELEVENLABS_MAX_CHARS). Shorten the script or raise the limit.`);
   }
   const requestBody = JSON.stringify({ text: spoken, model_id: modelId, language_code: languageCode });
+  const timingsPath = ttsPathFor(outPath);
+  // Old timings must never sit next to new audio, even if this request fails half-way.
+  if (fs.existsSync(timingsPath)) fs.unlinkSync(timingsPath);
   const persist = (result: TtsResult): TtsResult => {
-    fs.writeFileSync(outPath.replace(/\.[^.]+$/, ".tts.json"), JSON.stringify({
+    fs.writeFileSync(timingsPath, JSON.stringify({
       scriptDe: text, voiceId, modelId, languageCode, ...result,
     }, null, 2));
     return result;
@@ -122,14 +175,5 @@ function wordsFromAlignment(alignment: Alignment): WordTimestamp[] {
 }
 
 async function probeDurationMs(file: string): Promise<number> {
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const run = promisify(execFile);
-  const { stdout } = await run("ffprobe", [
-    "-v", "error",
-    "-show_entries", "format=duration",
-    "-of", "default=noprint_wrappers=1:nokey=1",
-    file,
-  ]);
-  return Math.round(parseFloat(stdout.trim()) * 1000);
+  return probeMediaDurationMs(file);
 }

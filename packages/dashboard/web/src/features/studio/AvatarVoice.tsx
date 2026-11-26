@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Mic, Pause, Play } from "lucide-react";
 import { cn } from "@/lib/format";
 import type { SavedVoice } from "@/lib/prefs";
@@ -18,23 +18,24 @@ export function voiceModelLabel(model?: string): string {
  * The voice follows the avatar: picking an avatar selects its own HeyGen voice, which every look of
  * that avatar shares. HeyGen speaks it through its ElevenLabs engine. A different voice is optional.
  */
-export function AvatarVoicePanel({ avatarId, value, onChange, initialVoiceId }: {
+export function AvatarVoicePanel({ avatarId, value, onChange, initialVoiceId, initialAvatarId }: {
   avatarId?: string;
   value: SavedVoice | null;
   onChange: (v: SavedVoice | null) => void;
   /** The project's saved voice when the dialog opened, so an earlier override is kept. */
   initialVoiceId?: string;
+  /** The project's avatar when the dialog opened; the saved voice override only applies to it. */
+  initialAvatarId?: string;
 }) {
   const auto = useAvatarVoice(avatarId);
   const own = auto.data?.avatarId === avatarId ? auto.data?.voice ?? null : null;
   const [custom, setCustom] = useState(false);
-  const firstAvatar = useRef(avatarId);
 
   // A new avatar always starts on its own voice. On the avatar the dialog opened with,
   // a previously chosen different voice is kept as an override.
   useEffect(() => {
     if (!avatarId || !auto.data || auto.data.avatarId !== avatarId) return;
-    const keepOverride = avatarId === firstAvatar.current && !!initialVoiceId && initialVoiceId !== own?.voice_id;
+    const keepOverride = avatarId === initialAvatarId && !!initialVoiceId && initialVoiceId !== own?.voice_id;
     setCustom(keepOverride);
     if (!keepOverride) onChange(own ? { id: own.voice_id, name: own.name, type: own.type } : null);
   // eslint-disable-next-line react-hooks/exhaustive-deps

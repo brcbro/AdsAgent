@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type express from "express";
+import { asyncHandler, rejectCrossSite } from "./http.js";
 import { LibraryStore, type LibraryImportReport, type LibraryStatus, type LibrarySyncReport } from "@ai-ads/pipeline";
 
 /*
@@ -51,9 +52,13 @@ export function installLibrarySync() {
     if (closing) return null;
     if (queued) { again = true; return null; }
     queued = true;
+    let started = false;
     try {
       return await exclusive("sync", async () => {
+        started = true;
         queued = false;
+        // This sync covers every request made while it waited.
+        again = false;
         try {
           last = await store.sync();
           lastError = null;
@@ -70,8 +75,10 @@ export function installLibrarySync() {
         }
       });
     } finally {
-      queued = false;
-      if (again && !closing) { again = false; void run(); }
+      // Only this call's own queued slot is released: once its sync started, `queued` belongs to a later caller
+      // that is waiting its turn, and clearing it would let yet another sync queue up behind that one.
+      if (!started) queued = false;
+      if (again && !closing && !queued) { again = false; void run(); }
     }
   }
 
@@ -89,6 +96,8 @@ export function installLibrarySync() {
 
   return {
     run,
+    /** A sync is waiting for its turn (or was requested while one ran). */
+    pending: () => queued || again,
     /** Something changed in the Library: sync soon, once, even if several changes arrive together. */
     poke: () => {
       if (closing) return;
@@ -117,13 +126,15 @@ const validId = (id: string) => /^[a-z0-9]{12,40}$/.test(id);
 
 export function registerLibraryStorageRoutes(app: express.Express, sync: LibrarySync): void {
   app.get("/api/library/storage", (_req, res) => res.json({ ...sync.state(), chunkBytes: IMPORT_CHUNK_BYTES }));
-  app.post("/api/library/storage/sync", async (_req, res) => {
+  app.post("/api/library/storage/sync", asyncHandler(async (_req, res) => {
     const report = await sync.run();
-    res.json({ ...sync.state(), started: !!report });
-  });
+    // No report: either the sync failed (see lastError) or one was already queued and this request joined it.
+    res.json({ ...sync.state(), started: !!report, queued: !report && sync.pending() });
+  }));
 
   // The whole Library as one file, to import into another dashboard.
-  app.get("/api/library/export", async (_req, res) => {
+  // A plain <a>/location download from the Settings page; a full sync plus a big export, so never on behalf of another site.
+  app.get("/api/library/export", rejectCrossSite, asyncHandler(async (_req, res) => {
     const file = path.join(os.tmpdir(), `ad-factory-library-${process.pid}-${Date.now()}.sqlite`);
     try {
       await sync.exportTo(file);
@@ -133,7 +144,7 @@ export function registerLibraryStorageRoutes(app: express.Express, sync: Library
       fs.rm(file, { force: true }, () => {});
       if (!res.headersSent) res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
-  });
+  }));
 
   // Resumable upload: the browser sends the export in order, each piece at the offset the server already has.
   app.get("/api/library/import/:id", (req, res) => {
@@ -166,7 +177,7 @@ export function registerLibraryStorageRoutes(app: express.Express, sync: Library
     out.on("finish", () => { if (!failed) res.json({ size: have + received }); });
     req.pipe(out);
   });
-  app.post("/api/library/import/:id/finish", async (req, res) => {
+  app.post("/api/library/import/:id/finish", asyncHandler(async (req, res) => {
     const id = req.params.id;
     if (!validId(id)) return res.status(400).json({ error: "Invalid upload" });
     const f = uploadFile(id);
@@ -181,7 +192,7 @@ export function registerLibraryStorageRoutes(app: express.Express, sync: Library
     } finally {
       fs.rm(f, { force: true }, () => {});
     }
-  });
+  }));
   app.delete("/api/library/import/:id", (req, res) => {
     if (validId(req.params.id)) fs.rmSync(uploadFile(req.params.id), { force: true });
     res.json({ ok: true });

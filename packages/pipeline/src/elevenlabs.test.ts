@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { synthesize } from "./elevenlabs.js";
+import { reusableTts, synthesize } from "./elevenlabs.js";
 
 test("v4 German generation persists alignment; auth failures make no duplicate request", async (t) => {
   const originalFetch = globalThis.fetch;
@@ -53,4 +53,18 @@ test("v4 German generation persists alignment; auth failures make no duplicate r
   };
   await assert.rejects(synthesize("Hi", audio), /ElevenLabs TTS failed: 401/);
   assert.equal(calls, 1);
+});
+
+test("a rerun reuses the saved take only when text, voice, model and language match and the audio is there", () => {
+  const request = { scriptDe: "Hallo Welt.", modelId: "eleven_v4", voiceId: "v1", languageCode: "de" };
+  const saved = { ...request, durationMs: 1200, timestampSource: "elevenlabs", words: [{ word: "Hallo", startMs: 0, endMs: 500 }] };
+  const audio = { exists: true, mtimeMs: 1000 };
+  assert.deepEqual(reusableTts(saved, request, audio, 1001), { durationMs: 1200, words: saved.words, timestampSource: "elevenlabs" });
+  for (const key of ["scriptDe", "modelId", "voiceId", "languageCode"] as const) {
+    assert.equal(reusableTts({ ...saved, [key]: "changed" }, request, audio, 1001), undefined, key);
+  }
+  assert.equal(reusableTts(saved, request, { exists: false }), undefined, "timings without audio");
+  assert.equal(reusableTts({ ...saved, words: [] }, request, audio, 1001), undefined, "no timings");
+  assert.equal(reusableTts(saved, request, { exists: true, mtimeMs: 5000 }, 1000), undefined, "audio newer than its timings");
+  assert.equal(reusableTts(undefined, request, audio), undefined);
 });

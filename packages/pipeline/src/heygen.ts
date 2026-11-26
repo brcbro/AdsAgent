@@ -1,11 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { config } from "./config.js";
+import { FFPROBE_TIMEOUT_MS, runMedia } from "./media-exec.js";
 
-const run = promisify(execFile);
 const API = "https://api.heygen.com/v3";
 export type HeyGenAvatar = {
   avatar_id: string; avatar_name: string; preview_image_url?: string; preview_video_url?: string;
@@ -131,12 +129,19 @@ export async function getHeyGenBalance(): Promise<{ billingType?: string; remain
 }
 
 type AvatarRequest = { fingerprint: string; key: string; createdAt: string; assetId?: string; videoId?: string;
-  submittedAt?: string; status?: string; body?: Record<string, unknown> };
+  submittedAt?: string; status?: string; body?: Record<string, unknown>;
+  /** Set once the finished clip is saved at outPath; size guards against a later, different file there. */
+  downloadedAt?: string; durationMs?: number; bytes?: number };
+
+/** HeyGen finished the video as failed or canceled: that video ID can never complete. */
+export class HeyGenTerminalError extends Error {}
 export async function generateAvatarClip(scriptOrAudioPath: string, outPath: string, opts?: {
   avatarId?: string; gender?: string; voiceId?: string; portrait?: boolean;
   /** ElevenLabs model HeyGen speaks the script with (script mode only). Defaults to HEYGEN_VOICE_MODEL / eleven_v4. */
   voiceModel?: string;
   onStatus?: (status: string) => void;
+  /** Polling limits; defaults are 45 min and 5 s. */
+  pollTimeoutMs?: number; pollIntervalMs?: number;
 }): Promise<{ durationMs: number; subtitlesPath?: string }> {
   const avatarId = opts?.avatarId ?? config.heygenAvatarId();
   const portrait = opts?.portrait !== false;
@@ -150,6 +155,12 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
   if (fs.existsSync(checkpointPath)) saved = JSON.parse(fs.readFileSync(checkpointPath, "utf8"));
   const request: AvatarRequest = saved?.fingerprint === fingerprint ? saved : { fingerprint, key: randomUUID(), createdAt: new Date().toISOString() };
   const save = () => { fs.writeFileSync(`${checkpointPath}.tmp`, JSON.stringify(request, null, 2)); fs.renameSync(`${checkpointPath}.tmp`, checkpointPath); };
+  // The clip for exactly this audio/script and avatar is already downloaded: reuse it without any HeyGen call.
+  if (request.downloadedAt && request.durationMs && fs.existsSync(outPath) && fs.statSync(outPath).size === request.bytes) {
+    opts?.onStatus?.("reused saved clip");
+    const srt = `${outPath}.srt`;
+    return { durationMs: request.durationMs, subtitlesPath: !isAudio && fs.existsSync(srt) ? srt : undefined };
+  }
   if (!request.videoId) {
     if (request.submittedAt && Date.now() - Date.parse(request.submittedAt) > 23 * 60 * 60_000) {
       throw new Error("HeyGen submission is older than the safe retry window. Check your HeyGen video history before starting another generation.");
@@ -188,7 +199,19 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
     if (!generated.data.video_id) throw new Error("HeyGen returned no video ID; the saved request key must be reused");
     request.videoId = generated.data.video_id; save();
   }
-  const done = await pollVideo(request.videoId!, status => { request.status = status; save(); opts?.onStatus?.(status); });
+  let done: { videoUrl: string; subtitleUrl?: string };
+  try {
+    done = await pollVideo(request.videoId!, status => { request.status = status; save(); opts?.onStatus?.(status); },
+      opts?.pollTimeoutMs, opts?.pollIntervalMs);
+  } catch (err) {
+    if (err instanceof HeyGenTerminalError) {
+      // That video can never finish. Forget it and use a fresh idempotency key so a retry submits a new video
+      // instead of polling the dead one forever. A poll timeout is different: it keeps the video ID and resumes.
+      delete request.videoId; delete request.submittedAt; delete request.body; delete request.assetId; delete request.status;
+      request.key = randomUUID(); save();
+    }
+    throw err;
+  }
   let subtitlesPath: string | undefined;
   if (!isAudio && done.subtitleUrl) {
     // Captions are a convenience: a failed download falls back to estimated timings, never fails the paid video.
@@ -202,10 +225,11 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
   fs.writeFileSync(`${outPath}.download`, Buffer.from(await video.arrayBuffer()));
   const durationMs = await probeDurationMs(`${outPath}.download`);
   fs.renameSync(`${outPath}.download`, outPath);
+  request.downloadedAt = new Date().toISOString(); request.durationMs = durationMs; request.bytes = fs.statSync(outPath).size; save();
   return { durationMs, subtitlesPath };
 }
 async function probeDurationMs(file: string): Promise<number> {
-  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file]);
+  const { stdout } = await runMedia("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file], { timeoutMs: FFPROBE_TIMEOUT_MS });
   const duration = Math.round(Number(stdout.trim()) * 1000);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error("HeyGen returned an unreadable video");
   return duration;
@@ -213,7 +237,7 @@ async function probeDurationMs(file: string): Promise<number> {
 export async function pollUntilDone(videoId: string, onStatus?: (status: string) => void, timeoutMs = 45 * 60_000): Promise<string> {
   return (await pollVideo(videoId, onStatus, timeoutMs)).videoUrl;
 }
-async function pollVideo(videoId: string, onStatus?: (status: string) => void, timeoutMs = 45 * 60_000): Promise<{ videoUrl: string; subtitleUrl?: string }> {
+async function pollVideo(videoId: string, onStatus?: (status: string) => void, timeoutMs = 45 * 60_000, intervalMs = 5000): Promise<{ videoUrl: string; subtitleUrl?: string }> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const { data } = await apiRequest<{ status: string; video_url?: string; subtitle_url?: string; failure_message?: string;
@@ -223,8 +247,8 @@ async function pollVideo(videoId: string, onStatus?: (status: string) => void, t
       if (!data.video_url) throw new Error("HeyGen completed the video without a download URL");
       return { videoUrl: data.video_url, subtitleUrl: data.subtitle_url };
     }
-    if (["failed", "canceled", "cancelled"].includes(data.status)) throw new Error(`HeyGen render ${data.status}: ${typeof data.error === "string" ? data.error : data.error?.message ?? data.failure_message ?? "Check HeyGen video history"}`);
-    await new Promise(r => setTimeout(r, 5000));
+    if (["failed", "canceled", "cancelled"].includes(data.status)) throw new HeyGenTerminalError(`HeyGen render ${data.status}: ${typeof data.error === "string" ? data.error : data.error?.message ?? data.failure_message ?? "Check HeyGen video history"}`);
+    await new Promise(r => setTimeout(r, intervalMs));
   }
   throw new Error("HeyGen render timed out. The video ID is saved; retry resumes polling without purchasing another video.");
 }

@@ -15,3 +15,12 @@ test("Corrupt video, silent audio, invalid captions, missing footage and timelin
     assert.equal(assessVideoQuality({ ...sample, ...patch }).passed, false);
   }
 });
+test("A sped-up export is checked on its own clock, not failed for being shorter than its source timings", () => {
+  // 20 s of source at 1.25× plays for 16 s; words and beats are still timed on the 20 s source.
+  const fast = { ...sample, duration: 16, words: [{ word: "Ende", startMs: 19_000, endMs: 19_900 }] };
+  assert.equal(assessVideoQuality(fast).passed, false, "without the speed the timeline looks 4 s too long");
+  const report = assessVideoQuality({ ...fast, speed: 1.25 });
+  assert.equal(report.passed, true);
+  assert.equal(report.checks.find(c => c.name === "Timeline coverage")?.result, "pass");
+  assert.equal(report.checks.find(c => c.name === "Caption timing")?.result, "pass");
+});

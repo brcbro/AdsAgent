@@ -15,6 +15,7 @@ import { useConfirm } from "@/components/ui/dialog";
 import { Menu, RightClickMenu, type MenuEntry } from "@/components/ui/menu";
 import { Badge, SearchInput, Skeleton } from "@/components/ui/primitives";
 import { useShell } from "@/components/shell/shell-context";
+import { useVideoVersion } from "./useVideoVersion";
 
 type StatusFilter = "all" | "ready" | "draft" | "active" | "failed";
 type Sort = "recent" | "name";
@@ -265,7 +266,7 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (value: str
       onFocus={(e) => e.target.select()}
       onBlur={(e) => finish(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === "Enter") finish(e.currentTarget.value);
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) finish(e.currentTarget.value);
         if (e.key === "Escape") finish(initial);
       }}
       className="relative z-10 h-7 w-full rounded-md border border-accent bg-surface px-2 text-sm text-fg ring-3 ring-accent/15 outline-none"
@@ -276,12 +277,13 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (value: str
 export function ProjectThumb({ project, className }: { project: Project; className?: string }) {
   const [ref, inView] = useInView<HTMLDivElement>();
   const [failed, setFailed] = useState(false);
+  const version = useVideoVersion(project);
   const image = project.avatar?.previewImageUrl;
   return (
     <div ref={ref} className={cn("relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-md border border-line bg-subtle text-fg-muted", className)}>
       {project.status === "done" && inView && !failed ? (
         <video
-          src={`${videoUrl(project.id, project.updatedAt)}#t=1`}
+          src={`${videoUrl(project.id, version)}#t=1`}
           preload="metadata"
           muted
           playsInline

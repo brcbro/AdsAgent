@@ -85,6 +85,30 @@ function saveState(state: { lastGlobalOffset?: number }) {
   fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
 }
 
+/** Files a previous sync copied (instead of linking) into clips/, so the next sync can remove them like its links. */
+const SYNC_MANIFEST = ".synced-copies.json";
+
+/**
+ * Links `target` at `dest`. Windows refuses file symlinks without admin rights or Developer Mode (EPERM), and
+ * ~/Downloads usually sits on another drive than the repo, so a hard link fails too (EXDEV): fall back to a copy.
+ * Returns true when the file was copied.
+ */
+export function linkOrCopy(target: string, dest: string, symlink: (t: string, d: string) => void = fs.symlinkSync): boolean {
+  try {
+    symlink(target, dest);
+    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "EPERM" && code !== "EACCES" && code !== "ENOTSUP" && code !== "EINVAL") throw err;
+  }
+  try {
+    fs.linkSync(target, dest);
+  } catch {
+    fs.copyFileSync(target, dest);
+  }
+  return true;
+}
+
 /** Symlink all source B-roll into data/broll/clips — preserves category folder in filename. */
 export function syncBrollClips(): number {
   const dest = ensureDir(path.join(BROLL_DIR, "clips"));
@@ -92,6 +116,14 @@ export function syncBrollClips(): number {
     const p = path.join(dest, f);
     if (fs.lstatSync(p).isSymbolicLink()) fs.unlinkSync(p);
   }
+  const manifestPath = path.join(dest, SYNC_MANIFEST);
+  let previousCopies: string[] = [];
+  try { previousCopies = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch { previousCopies = []; }
+  for (const name of previousCopies) {
+    const p = path.join(dest, path.basename(name));
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+  }
+  const copies: string[] = [];
   let n = 0;
   const sourceClips: string[] = [];
   walkSourceTree(BROLL_SOURCE, sourceClips);
@@ -106,8 +138,11 @@ export function syncBrollClips(): number {
     const base = path.basename(clip).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 50);
     const safe = `${folderTag}_${String(++n).padStart(3, "0")}_${base}`;
     const ext = path.extname(clip) || ".mp4";
-    fs.symlinkSync(clip, path.join(dest, safe + ext));
+    const name = safe + ext;
+    if (linkOrCopy(clip, path.join(dest, name))) copies.push(name);
   }
+  if (copies.length) fs.writeFileSync(manifestPath, JSON.stringify(copies, null, 2));
+  else if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
   return n;
 }
 
@@ -125,7 +160,7 @@ export async function ensurePreview(clip: string): Promise<string> {
       const { stdout } = await run("ffprobe", [
         "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", clip,
-      ]);
+      ], { timeout: 60_000, killSignal: "SIGKILL" });
       const dur = parseFloat(stdout.trim()) || 5;
       const t = Math.max(0, Math.min(dur * 0.35, dur - 0.1));
       await run("ffmpeg", ["-y", "-ss", String(t), "-i", clip, "-frames:v", "1", "-q:v", "3", preview], {

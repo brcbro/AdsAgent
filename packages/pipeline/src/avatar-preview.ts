@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { adDir, agentClipPath } from "@ai-ads/core";
+import { adDir, agentClipPath, type ProjectMetadata } from "@ai-ads/core";
 import { generateAvatarClip, getAvatarLook } from "./heygen.js";
 import { loadMetadata, runProduce, saveHeygenWords, saveMetadata, useAvatarVoice } from "./produce.js";
 import { config } from "./config.js";
@@ -23,9 +23,9 @@ export async function runAvatarPreview(id: string, onStage: (stage: "voice" | "a
   const source = agentClipPath(id);
   const wordsFile = path.join(adDir(id), "heygen-words.json");
   const savedWords = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")) : undefined;
-  // A completed clip for this exact script, voice and voice model is reused. Interrupted HeyGen requests resume from their own checkpoint.
+  // A completed clip for this exact script, voice, voice model, presenter and format is reused. Interrupted HeyGen requests resume from their own checkpoint.
   const reusable = fs.existsSync(source) && savedWords?.scriptDe === meta.scriptDe && savedWords?.voiceId === meta.avatar.voiceId
-    && savedWords?.voiceModel === config.heygenVoiceModel();
+    && savedWords?.voiceModel === config.heygenVoiceModel() && sameAvatarClip(clipIdentity(savedWords, `${source}.heygen.json`), meta);
   if (!reusable) {
     onStage("avatar", `Submitting or resuming HeyGen v3 presenter${meta.avatar.voiceName ? ` with voice "${meta.avatar.voiceName}"` : ""} (ElevenLabs ${config.heygenVoiceModel()})`);
     let previous = "";
@@ -41,4 +41,21 @@ export async function runAvatarPreview(id: string, onStage: (stage: "voice" | "a
   onStage("render");
   if (!meta.avatarUntil) { meta.avatarUntil = "hook"; saveMetadata(meta); }
   await runProduce(meta, { skipHeygen: true, elevenLabs: false, renderer: "ffmpeg", semanticBroll: true, factory: false, shuffleBroll: false });
+}
+
+type ClipIdentity = { avatarId?: string; aspectRatio?: string };
+
+/** Presenter and format of a saved clip: from heygen-words.json, or for older files from the HeyGen checkpoint's request body. */
+export function clipIdentity(savedWords: ClipIdentity | undefined, checkpointPath: string): ClipIdentity {
+  if (savedWords?.avatarId || savedWords?.aspectRatio) return { avatarId: savedWords.avatarId, aspectRatio: savedWords.aspectRatio };
+  try {
+    const body = JSON.parse(fs.readFileSync(checkpointPath, "utf8")).body as { avatar_id?: string; aspect_ratio?: string } | undefined;
+    return { avatarId: body?.avatar_id, aspectRatio: body?.aspect_ratio };
+  } catch { return {}; }
+}
+
+/** False when the saved clip shows another presenter or another format; unknown fields (very old clips) are not held against it. */
+export function sameAvatarClip(saved: ClipIdentity, meta: Pick<ProjectMetadata, "aspectRatio" | "avatar">): boolean {
+  const aspect = meta.aspectRatio === "9:16" ? "9:16" : "16:9";
+  return (!saved.avatarId || saved.avatarId === meta.avatar.heygenAvatarId) && (!saved.aspectRatio || saved.aspectRatio === aspect);
 }

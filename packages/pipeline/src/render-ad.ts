@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -14,7 +15,8 @@ import {
   adDir,
   ensureDir,
 } from "@ai-ads/core";
-import { renderWithFfmpeg } from "./ffmpeg-render.js";
+import { clampBrollToClipLengths, renderWithFfmpeg } from "./ffmpeg-render.js";
+import { FFPROBE_TIMEOUT_MS, ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
 
 const run = promisify(execFile);
 
@@ -26,13 +28,7 @@ export type RenderOptions = {
   save: (meta: ProjectMetadata) => void;
 };
 
-async function musicDurationMs(file: string): Promise<number> {
-  const { stdout } = await run("ffprobe", [
-    "-v", "error", "-show_entries", "format=duration",
-    "-of", "default=noprint_wrappers=1:nokey=1", file,
-  ]);
-  return Math.round(parseFloat(stdout.trim()) * 1000);
-}
+const musicDurationMs = probeMediaDurationMs;
 
 function randomMusicStart(songMs: number, videoMs: number): number {
   const maxStart = Math.max(0, songMs - videoMs - 5000);
@@ -43,12 +39,16 @@ function randomMusicStart(songMs: number, videoMs: number): number {
 /** Re-encode the finished video at a new speed, keeping audio in sync. */
 export async function applyOutputSpeed(filePath: string, speed: number): Promise<string> {
   const tmp = filePath.replace(/\.mp4$/, ".speed.mp4");
-  const { stdout } = await run("ffprobe", [
+  // A failed probe must not be read as "no audio": that would add -an and export a silent video.
+  const { stdout } = await runMedia("ffprobe", [
     "-v", "error", "-select_streams", "a",
     "-show_entries", "stream=codec_type",
     "-of", "csv=p=0", filePath,
-  ]).catch(() => ({ stdout: "" }));
+  ], { timeoutMs: FFPROBE_TIMEOUT_MS }).catch((err: Error) => {
+    throw new Error(`Could not read the audio streams of ${path.basename(filePath)} before the speed change: ${err.message}`);
+  });
   const hasAudio = stdout.trim().includes("audio");
+  const mediaMs = await probeMediaDurationMs(filePath).catch(() => undefined);
   const args = [
     "-y", "-i", filePath,
     "-filter:v", `setpts=PTS/${speed}`,
@@ -60,7 +60,7 @@ export async function applyOutputSpeed(filePath: string, speed: number): Promise
     args.push("-an");
   }
   args.push(tmp);
-  await run("ffmpeg", args, { maxBuffer: 64 * 1024 * 1024 });
+  await runMedia("ffmpeg", args, { maxBuffer: 64 * 1024 * 1024, timeoutMs: ffmpegTimeoutMs(mediaMs) });
   fs.renameSync(tmp, filePath);
   return filePath;
 }
@@ -172,6 +172,8 @@ export async function renderAd(
     return outFile;
   }
 
+  // Clip starts that run past a clip's end would leave a short shot; clamp them to each clip's length.
+  seg.beats = await clampBrollToClipLengths(seg.beats);
   const props = {
     segments: [
       {
@@ -211,8 +213,17 @@ export async function renderAd(
   return outFile;
 }
 
+/**
+ * Staged file name: the basename plus a short hash of the full path, so clips/Trading/a.mp4 and
+ * clips/Lifestyle/a.mp4 never overwrite each other in the Remotion public folder.
+ */
+export function stagedName(absPath: string): string {
+  const hash = createHash("sha1").update(path.resolve(absPath).toLowerCase()).digest("hex").slice(0, 10);
+  return `${hash}_${path.basename(absPath)}`;
+}
+
 function stage(absPath: string, publicDir: string, adId: string, destName?: string): string {
-  const base = destName ?? path.basename(absPath);
+  const base = destName ?? stagedName(absPath);
   const dest = path.join(publicDir, base);
   if (!fs.existsSync(dest) || fs.statSync(absPath).mtimeMs > fs.statSync(dest).mtimeMs) {
     fs.copyFileSync(absPath, dest);
@@ -227,7 +238,7 @@ async function stageMusicTo(absPath: string, dest: string, volume: number): Prom
   if (fs.existsSync(dest) && fs.existsSync(stampPath) && fs.readFileSync(stampPath, "utf-8") === cacheKey) {
     return;
   }
-  await run(
+  await runMedia(
     "ffmpeg",
     [
       "-y", "-i", absPath,
@@ -235,7 +246,7 @@ async function stageMusicTo(absPath: string, dest: string, volume: number): Prom
       "-c:a", "libmp3lame", "-q:a", "4",
       dest,
     ],
-    { maxBuffer: 64 * 1024 * 1024 },
+    { maxBuffer: 64 * 1024 * 1024, timeoutMs: ffmpegTimeoutMs() },
   );
   fs.writeFileSync(stampPath, cacheKey);
 }

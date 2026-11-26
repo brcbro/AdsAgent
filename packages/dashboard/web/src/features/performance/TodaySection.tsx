@@ -19,6 +19,10 @@ const TONE: Record<TodayAction["tone"], string> = {
   accent: "bg-accent-subtle text-accent", neutral: "bg-subtle text-fg-muted",
 };
 const eur = (v: number) => `€${Math.round(v).toLocaleString()}`;
+/** Per-result costs: cents below €100, so €12.40 → €11.60 doesn't read as "€12 → €12". */
+const eurCost = (v: number) => (Math.abs(v) < 100
+  ? `€${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  : eur(v));
 const fmtDate = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
 
 /**
@@ -145,7 +149,7 @@ export function ChangesLine({ c, onFilter }: { c: ChangeSummary; onFilter: (f: "
   }
   if (c.cpa) {
     const better = c.cpa.after < c.cpa.before;
-    items.push(<span key="cpa" className="inline-flex items-center gap-1">CPA {eur(c.cpa.before)} → <span className={better ? "text-success" : "text-danger"}>{eur(c.cpa.after)}</span>{better ? <TrendingDown className="size-3 text-success" /> : <TrendingUp className="size-3 text-danger" />}</span>);
+    items.push(<span key="cpa" className="inline-flex items-center gap-1">CPA {eurCost(c.cpa.before)} → <span className={better ? "text-success" : "text-danger"}>{eurCost(c.cpa.after)}</span>{better ? <TrendingDown className="size-3 text-success" /> : <TrendingUp className="size-3 text-danger" />}</span>);
   }
   return (
     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted" data-testid="perf-changes">

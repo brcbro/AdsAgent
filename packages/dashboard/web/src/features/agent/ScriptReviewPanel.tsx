@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertTriangle, Clock, FileCheck2, Lightbulb, MessageSquareReply, MoreHorizontal, RotateCcw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
@@ -24,6 +24,8 @@ export function ScriptReviewPanel({ job }: { job: AgentJob }) {
   const [busy, setBusy] = useState<"approve" | "cancel" | "revise" | null>(null);
   const [revising, setRevising] = useState(false);
   const [note, setNote] = useState("");
+  // Synchronous guard: a revision is a paid LLM call, so a double Enter must not send it twice.
+  const revisingNow = useRef(false);
   const [edits] = usePref("agentScriptEdits");
   const text = edits[job.id] ?? job.scriptDe ?? "";
   const setText = (v: string) => setPrefs((p) => ({ agentScriptEdits: { ...p.agentScriptEdits, [job.id]: v } }));
@@ -78,7 +80,8 @@ export function ScriptReviewPanel({ job }: { job: AgentJob }) {
   /** Sends the note plus the current (possibly edited) script as the next brief; the server supersedes this review. */
   async function revise() {
     const ask = note.trim();
-    if (!ask) return;
+    if (!ask || busy || revisingNow.current) return;
+    revisingNow.current = true;
     setBusy("revise");
     try {
       await api.sendBrief(job.sessionId, {
@@ -93,6 +96,7 @@ export function ScriptReviewPanel({ job }: { job: AgentJob }) {
     } catch (err) {
       toast.error("Couldn't request a revision", { description: errorMessage(err) });
     } finally {
+      revisingNow.current = false;
       setBusy(null);
     }
   }
@@ -171,7 +175,7 @@ export function ScriptReviewPanel({ job }: { job: AgentJob }) {
           <div className="mt-3 rounded-lg border border-line bg-bg p-3" data-testid="revise-box">
             <label htmlFor={`revise-${job.id}`} className="mb-1.5 block text-xs font-medium text-fg-secondary">What should the agent change?</label>
             <Textarea id={`revise-${job.id}`} autoFocus rows={2} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void revise(); } }}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void revise(); } }}
               placeholder="e.g. Shorter hook, address beginners directly, end with the webinar CTA." />
             <div className="mt-2 flex justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => { setRevising(false); setNote(""); }}>Cancel</Button>
