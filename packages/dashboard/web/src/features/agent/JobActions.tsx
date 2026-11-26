@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
@@ -91,10 +91,12 @@ export function useJobActions(job: AgentJob) {
 function RequestChangesDialog({ open, onOpenChange, onSubmit, loading }:
   { open: boolean; onOpenChange: (o: boolean) => void; onSubmit: (note: string) => void; loading: boolean }) {
   const [note, setNote] = useState("");
+  // Start empty every time: the dialog also closes via Cancel and after a successful submit.
+  useEffect(() => { if (!open) setNote(""); }, [open]);
   return (
     <Dialog
       open={open}
-      onOpenChange={(o) => { if (!o) setNote(""); onOpenChange(o); }}
+      onOpenChange={onOpenChange}
       title="Request changes"
       description="Say what should be different. The note is kept with this video and becomes the brief for the next revision."
       footer={

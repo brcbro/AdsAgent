@@ -196,7 +196,7 @@ export function AvatarPickerDialog({ open, onOpenChange }: { open: boolean; onOp
             <div className="text-sm font-semibold text-fg">Voice</div>
             <p className="text-xs text-fg-muted">Picked automatically with the avatar. Press play to hear it.</p>
           </div>
-          <AvatarVoicePanel avatarId={selection?.id} value={voice} onChange={setVoice} initialVoiceId={current?.voiceId} />
+          <AvatarVoicePanel avatarId={selection?.id} value={voice} onChange={setVoice} initialVoiceId={current?.voiceId} initialAvatarId={current?.heygenAvatarId} />
         </aside>
       </div>
     </Dialog>

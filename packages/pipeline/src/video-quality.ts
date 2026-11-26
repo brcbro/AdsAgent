@@ -12,8 +12,17 @@ export interface QualityInput {
   duration: number; width: number; height: number; hasAudio: boolean; decoded: boolean;
   meanDb: number; peakDb: number; targetSeconds: number; portrait: boolean;
   words: WordTimestamp[]; beats: Beat[]; sourcesExist: boolean; captionBottom: number;
+  /** Final export speed. Words and beats are timed on the source; the file plays `speed`× faster. */
+  speed?: number;
 }
-export function assessVideoQuality(input: QualityInput): QualityReport {
+export function assessVideoQuality(raw: QualityInput): QualityReport {
+  // Bring source-time captions and cuts onto the exported (sped-up or slowed) file's clock.
+  const speed = raw.speed && raw.speed > 0 ? raw.speed : 1;
+  const input: QualityInput = speed === 1 ? raw : {
+    ...raw,
+    words: raw.words.map((w) => ({ ...w, startMs: w.startMs / speed, endMs: w.endMs / speed })),
+    beats: raw.beats.map((b) => ({ ...b, startMs: b.startMs / speed, endMs: b.endMs / speed })),
+  };
   const checks: QualityCheck[] = [];
   const add = (name: string, ok: boolean, detail: string) => checks.push({ name, result: ok ? "pass" : "fail", detail });
   add("Playable video", input.decoded && Number.isFinite(input.duration) && input.duration > 0,
@@ -47,7 +56,8 @@ export async function checkVideoQuality(meta: ProjectMetadata, targetSeconds: nu
     hasAudio: probe.streams.some((s: { codec_type: string }) => s.codec_type === "audio"), decoded,
     meanDb: Number(stderr.match(/mean_volume:\s*([-\d.]+) dB/)?.[1] ?? NaN), peakDb: Number(stderr.match(/max_volume:\s*([-\d.]+) dB/)?.[1] ?? NaN),
     targetSeconds, portrait: meta.aspectRatio === "9:16", words, beats,
-    sourcesExist: beats.filter(b => b.kind === "broll").every(b => !!b.clipPath && fs.existsSync(b.clipPath)), captionBottom: meta.captions?.bottomPercent ?? 30 });
+    sourcesExist: beats.filter(b => b.kind === "broll").every(b => !!b.clipPath && fs.existsSync(b.clipPath)), captionBottom: meta.captions?.bottomPercent ?? 30,
+    speed: meta.outputSpeed ?? 1 });
   fs.writeFileSync(path.join(adDir(meta.id), "quality.json"), JSON.stringify(report, null, 2));
   return report;
 }

@@ -205,3 +205,18 @@ test("Settings shows the Library stored in the database", async ({ page }) => {
   await expect(card.getByRole("button", { name: "Download Library" })).toBeVisible();
   await expect(card.getByRole("button", { name: "Import Library…" })).toBeVisible();
 });
+
+test("after a failed autosave the edits are kept, Retry is offered, and switching project saves them", async ({ page }) => {
+  let failures = 1;
+  await page.route(/\/api\/projects\/proj_draft\/metadata$/, async (route) => {
+    if (failures-- > 0) return route.fulfill({ status: 500, json: { error: "Disk full" } });
+    return route.fallback();
+  });
+  await page.goto("/studio/proj_draft");
+  await page.getByLabel("German script").fill("Bearbeitet, aber nicht gespeichert.");
+  await expect(page.getByText("Couldn't save", { exact: true })).toBeVisible({ timeout: 5000 });
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await page.getByRole("link", { name: "Trading FOMO — Hook A" }).click();
+  await expect(page).toHaveURL(/\/studio\/proj_ready$/);
+  await expect.poll(() => api.data.projects.find((p) => p.id === "proj_draft")!.scriptDe).toBe("Bearbeitet, aber nicht gespeichert.");
+});

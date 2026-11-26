@@ -26,15 +26,18 @@ export function categoryOptions(clips: BrollClip[]): string[] {
 export function useSetClipCategory() {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
-  const setCategory = async (clip: BrollClip, category: string) => {
-    if (category === clip.category && !clip.needsReview) return;
+  /** Resolves to the saved clip (its file moves to the new category's folder), or null. */
+  const setCategory = async (clip: BrollClip, category: string): Promise<BrollClip | null> => {
+    if (category === clip.category && !clip.needsReview) return null;
     setBusy(clip.file);
     try {
       const updated = await api.setBrollCategory(clip.file, category);
       queryClient.setQueryData<BrollClip[]>(keys.broll, (prev) => prev?.map((c) => (c.file === clip.file ? updated : c)));
       toast.success(`${clipTitle(clip.name)} → ${category}`);
+      return updated;
     } catch (err) {
       toast.error("Couldn't change the category", { description: errorMessage(err) });
+      return null;
     } finally { setBusy(null); }
   };
   return { setCategory, busy };
@@ -76,7 +79,8 @@ export function BrollBrowser({ compact, choices }: { compact?: boolean; choices?
   const clips = broll.data ?? [];
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("");
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // Track the open clip by file, not by position: confirming a category or a catalog poll can reorder the list.
+  const [openFile, setOpenFile] = useState<string | null>(null);
   const review = useSetClipCategory();
   const options = useMemo(() => categoryOptions(clips), [clips]);
   const needsReview = useMemo(() => clips.filter((c) => c.needsReview && !c.pending).length, [clips]);
@@ -93,6 +97,27 @@ export function BrollBrowser({ compact, choices }: { compact?: boolean; choices?
     };
     return clips.filter((c) => byCategory(c) && (!q || [clipTitle(c.name), c.category, c.description ?? "", ...(c.tags ?? [])].join(" ").toLowerCase().includes(q)));
   }, [clips, query, category, choices]);
+
+  // In the preview dialog, a category change that drops the clip out of the current filter
+  // (e.g. confirming it under "Needs review") moves on to the next clip in the list.
+  const dialogReview: Review = {
+    busy: review.busy,
+    setCategory: async (clip, next) => {
+      const before = filtered;
+      const index = before.findIndex((c) => c.file === clip.file);
+      const updated = await review.setCategory(clip, next);
+      if (!updated) return null;
+      const leaves = category === NEEDS_REVIEW || (!!category && !category.startsWith("@") && next !== category);
+      if (leaves && index !== -1) {
+        const rest = before.filter((c) => c.file !== clip.file);
+        setOpenFile(rest.length ? (rest[index] ?? rest[0]).file : null);
+      } else {
+        // Still in the list: follow the clip to its new path.
+        setOpenFile((open) => (open === clip.file ? updated.file : open));
+      }
+      return updated;
+    },
+  };
 
   if (broll.isPending) {
     return <div className={cn("grid gap-2", compact ? "grid-cols-2" : "grid-cols-[repeat(auto-fill,minmax(180px,1fr))]")}>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="aspect-video" />)}</div>;
@@ -126,16 +151,16 @@ export function BrollBrowser({ compact, choices }: { compact?: boolean; choices?
       </p>
       {filtered.length ? (
         <ul className={cn("grid gap-2", compact ? "grid-cols-2" : "grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3")}>
-          {filtered.map((clip, i) => (
+          {filtered.map((clip) => (
             <li key={clip.file} className="[content-visibility:auto] [contain-intrinsic-size:auto_160px]">
-              <ClipCard clip={clip} choices={choices} onOpen={() => setOpenIndex(i)} options={options} review={review} />
+              <ClipCard clip={clip} choices={choices} onOpen={() => setOpenFile(clip.file)} options={options} review={review} />
             </li>
           ))}
         </ul>
       ) : (
         <p className="py-6 text-center text-sm text-fg-muted">No clips match. Try another search or filter.</p>
       )}
-      <ClipPreviewDialog clips={filtered} index={openIndex} onIndexChange={setOpenIndex} choices={choices} options={options} review={review} />
+      <ClipPreviewDialog clips={filtered} all={clips} file={openFile} onFileChange={setOpenFile} choices={choices} options={options} review={dialogReview} />
     </div>
   );
 }
@@ -226,17 +251,24 @@ function ClipCard({ clip, onOpen, choices, options, review }: { clip: BrollClip;
   );
 }
 
-function ClipPreviewDialog({ clips, index, onIndexChange, choices, options, review }:
-  { clips: BrollClip[]; index: number | null; onIndexChange: (i: number | null) => void; choices?: ClipChoices; options: string[]; review: Review }) {
-  const clip = index !== null ? clips[index] : undefined;
-  const go = (delta: number) => { if (index !== null) onIndexChange((index + delta + clips.length) % clips.length); };
+function ClipPreviewDialog({ clips, all, file, onFileChange, choices, options, review }: {
+  clips: BrollClip[]; all: BrollClip[]; file: string | null; onFileChange: (file: string | null) => void;
+  choices?: ClipChoices; options: string[]; review: Review;
+}) {
+  const index = file === null ? -1 : clips.findIndex((c) => c.file === file);
+  // A clip that left the filtered list stays open (looked up in the whole catalog) until the user moves on.
+  const clip = file === null ? undefined : index !== -1 ? clips[index] : all.find((c) => c.file === file);
+  const go = (delta: number) => {
+    if (!clips.length) return;
+    onFileChange(clips[index === -1 ? 0 : (index + delta + clips.length) % clips.length].file);
+  };
   const state = clip ? stateOf(choices, clip.file) : null;
   return (
     <Dialog
       open={!!clip}
-      onOpenChange={(o) => { if (!o) onIndexChange(null); }}
+      onOpenChange={(o) => { if (!o) onFileChange(null); }}
       title={clip ? clipTitle(clip.name) : ""}
-      description={clip ? `${clip.category} · ${index! + 1} of ${clips.length}` : undefined}
+      description={clip ? (index !== -1 ? `${clip.category} · ${index + 1} of ${clips.length}` : clip.category) : undefined}
       size="lg"
       footer={<>
         {choices && clip && (
@@ -251,8 +283,8 @@ function ClipPreviewDialog({ clips, index, onIndexChange, choices, options, revi
             </Button>
           </div>
         )}
-        <Button variant="secondary" onClick={() => go(-1)} disabled={clips.length < 2}><ChevronLeft /> Previous</Button>
-        <Button variant="secondary" onClick={() => go(1)} disabled={clips.length < 2}>Next <ChevronRight /></Button>
+        <Button variant="secondary" onClick={() => go(-1)} disabled={clips.length < (index === -1 ? 1 : 2)}><ChevronLeft /> Previous</Button>
+        <Button variant="secondary" onClick={() => go(1)} disabled={clips.length < (index === -1 ? 1 : 2)}>Next <ChevronRight /></Button>
       </>}
     >
       {clip && (

@@ -132,7 +132,7 @@ export default function AgentPage() {
           <ChatThread session={session} jobs={sessionJobs} busy={busy} />
         )}
 
-        {reviewJob && <ScriptReviewPanel job={reviewJob} />}
+        {reviewJob && <ScriptReviewPanel key={reviewJob.id} job={reviewJob} />}
         {summary && <Composer sessionId={summary.id} busy={busy} hasMessages={summary.messageCount > 0} reviewPending={!!reviewJob} />}
       </section>
 
@@ -296,7 +296,7 @@ function ConversationRow({ session: s, jobs, active, sessions }: {
               onFocus={(e) => e.target.select()}
               onBlur={(e) => void rename(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
                 if (e.key === "Escape") { e.currentTarget.value = s.title; e.currentTarget.blur(); }
               }}
               className="h-8 w-full rounded-md border border-accent bg-surface px-2 text-sm text-fg ring-3 ring-accent/15 outline-none"

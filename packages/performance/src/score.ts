@@ -38,7 +38,8 @@ export function kpis(t: AdWindowTotals): RawKpis {
     ctr: ratio(clicks, t.impressions),
     cpc: ratio(t.spend, clicks),
     cpa: t.conversions && t.conversions > 0 ? t.spend / t.conversions : undefined,
-    roas: t.conversionValue !== undefined && t.spend > 0 ? t.conversionValue / t.spend : undefined,
+    // No conversion value means value tracking is off (platforms report 0), not a ROAS of 0.
+    roas: t.conversionValue && t.conversionValue > 0 && t.spend > 0 ? t.conversionValue / t.spend : undefined,
   };
 }
 
@@ -123,7 +124,7 @@ export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, 
           holdRate: shrink(k.holdRate, t.videoPlays3s ?? t.views ?? t.impressions, means.holdRate, prior),
           ctr: shrink(k.ctr, t.impressions, means.ctr, prior),
           cpa: cr && cr > 0 && t.spend > 0 ? t.spend / (cr * t.impressions) : undefined,
-          roas: vpi !== undefined && t.spend > 0 ? (vpi * t.impressions) / t.spend : undefined,
+          roas: vpi !== undefined && means.vpi !== undefined && means.vpi > 0 && t.spend > 0 ? (vpi * t.impressions) / t.spend : undefined,
         },
       };
     });
@@ -170,9 +171,11 @@ export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, 
       let isFatigued = false;
       const r = recentById.get(s.t.adId);
       if (isWinner && r && r.impressions >= thresholds.mediumImpressions) {
+        // Raw against raw: the shrunk 30-day rate is pulled toward the group mean, which hides a winner's real drop.
         const rk = kpis(r);
+        const base = kpis(s.t);
         const dropped = (a?: number, b?: number) => a !== undefined && b !== undefined && b > 0 && a < b * thresholds.fatigueRatio;
-        isFatigued = dropped(rk.hookRate, s.k.hookRate) || dropped(rk.ctr, s.k.ctr);
+        isFatigued = dropped(rk.hookRate, base.hookRate) || dropped(rk.ctr, base.ctr);
       }
       out.push({
         adId: s.t.adId,

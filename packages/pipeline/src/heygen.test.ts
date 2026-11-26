@@ -25,7 +25,7 @@ test("v3 catalog follows cursors, maps look IDs, retains public UUIDs and reject
   await assert.rejects(listPublicAvatars(), /pagination did not advance/);
 });
 
-test("v3 multipart upload and idempotent submission persist; retry resumes the existing video", async t => {
+test("v3 multipart upload and idempotent submission persist; a failed video is forgotten so a retry submits a new one", async t => {
   const original = globalThis.fetch; const key = process.env.HEYGEN_API_KEY;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heygen-v3-test-"));
   const audio = path.join(dir, "voice.mp3"); const out = path.join(dir, "avatar.mp4");
@@ -56,10 +56,53 @@ test("v3 multipart upload and idempotent submission persist; retry resumes the e
     throw new Error(`Unexpected endpoint: ${p}`);
   };
   await assert.rejects(generateAvatarClip(audio, out, { avatarId: "presenter" }), /Connection lost/);
+  // The lost submission is retried with the same key, so HeyGen does not bill twice.
   await assert.rejects(generateAvatarClip(audio, out, { avatarId: "presenter" }), /Mock render failure/);
+  assert.equal(uploads, 1); assert.equal(submissions, 2); assert.equal(polls, 1); assert.equal(requestKeys[0], requestKeys[1]);
+  let saved = JSON.parse(fs.readFileSync(`${out}.heygen.json`, "utf8"));
+  assert.equal(saved.videoId, undefined); assert.equal(saved.submittedAt, undefined); assert.equal(saved.body, undefined);
+  assert.notEqual(saved.key, requestKeys[0], "a failed video rotates the idempotency key");
+  // The next attempt submits a new video under the new key instead of polling the dead one.
   await assert.rejects(generateAvatarClip(audio, out, { avatarId: "presenter" }), /Mock render failure/);
-  assert.equal(uploads, 1); assert.equal(submissions, 2); assert.equal(polls, 2); assert.equal(requestKeys[0], requestKeys[1]);
-  const saved = JSON.parse(fs.readFileSync(`${out}.heygen.json`, "utf8")); assert.equal(saved.videoId, "saved-video");
+  assert.equal(submissions, 3); assert.equal(polls, 2); assert.equal(requestKeys[2], saved.key);
+  saved = JSON.parse(fs.readFileSync(`${out}.heygen.json`, "utf8")); assert.equal(saved.videoId, undefined);
+});
+
+test("a HeyGen poll timeout keeps the video ID so a retry resumes polling, and a downloaded clip is reused offline", async t => {
+  const original = globalThis.fetch; const key = process.env.HEYGEN_API_KEY;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heygen-timeout-test-"));
+  const audio = path.join(dir, "voice.mp3"); const out = path.join(dir, "avatar.mp4");
+  fs.writeFileSync(audio, "mock audio");
+  t.after(() => {
+    globalThis.fetch = original; if (key === undefined) delete process.env.HEYGEN_API_KEY; else process.env.HEYGEN_API_KEY = key;
+    assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir())); fs.rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.HEYGEN_API_KEY = "test-key";
+  let submissions = 0; let polls = 0;
+  globalThis.fetch = async (url) => {
+    const p = new URL(String(url)).pathname;
+    if (p === "/v3/avatars/looks/presenter") return Response.json({ data: { id: "presenter", name: "Presenter", supported_api_engines: ["avatar_iv"] } });
+    if (p === "/v3/users/me") return Response.json({ data: { billing_type: "wallet", wallet: { remaining_balance: 15, currency: "usd" } } });
+    if (p === "/v3/assets") return Response.json({ data: { asset_id: "audio-asset" } });
+    if (p === "/v3/videos") { submissions++; return Response.json({ data: { video_id: "slow-video" } }); }
+    if (p === "/v3/videos/slow-video") { polls++; return Response.json({ data: { status: "processing" } }); }
+    throw new Error(`Unexpected endpoint: ${p}`);
+  };
+  const opts = { avatarId: "presenter", pollTimeoutMs: 30, pollIntervalMs: 1 };
+  await assert.rejects(generateAvatarClip(audio, out, opts), /timed out/);
+  await assert.rejects(generateAvatarClip(audio, out, opts), /timed out/);
+  assert.equal(submissions, 1, "a timeout never buys a second video"); assert.ok(polls >= 2);
+  const saved = JSON.parse(fs.readFileSync(`${out}.heygen.json`, "utf8"));
+  assert.equal(saved.videoId, "slow-video");
+
+  // Once the clip for this exact audio is downloaded, a rerun returns it without any HeyGen request.
+  fs.writeFileSync(out, "finished clip");
+  fs.writeFileSync(`${out}.heygen.json`, JSON.stringify({ ...saved, status: "completed", downloadedAt: new Date().toISOString(), durationMs: 4200, bytes: fs.statSync(out).size }));
+  globalThis.fetch = async () => { throw new Error("no network call expected"); };
+  assert.deepEqual(await generateAvatarClip(audio, out, opts), { durationMs: 4200, subtitlesPath: undefined });
+  // Different audio (a new TTS take) is a different video and is not reused.
+  fs.writeFileSync(audio, "other audio");
+  await assert.rejects(generateAvatarClip(audio, out, opts), /no network call expected/);
 });
 
 test("own avatars are read without the studio filter and genders are normalised", async t => {

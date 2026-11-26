@@ -15,6 +15,7 @@ import { ADS_DIR, agentClipPath, type ProjectMetadata } from "@ai-ads/core";
 import { syncBrollClips, buildBrollCatalog } from "./broll.js";
 import { loadMetadata, runProduce, saveMetadata } from "./produce.js";
 import { config } from "./config.js";
+import { loadReusableNarration, narrationRequest } from "./elevenlabs.js";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -65,8 +66,12 @@ export async function runFactoryJob(
 
   const avatar = agentClipPath(id);
   const adAvatar = path.join(ADS_DIR, id, "main.mp4");
-  if (!opts.skipHeygen && !fs.existsSync(avatar) && !fs.existsSync(adAvatar)) {
-    console.warn(`[${id}] No cached avatar — will generate via ElevenLabs + HeyGen`);
+  if (!opts.skipHeygen) {
+    // runProduce reuses main.mp3 when it matches this script/voice/model/language, and generateAvatarClip then
+    // returns the saved clip made from those exact audio bytes (or resumes its HeyGen video) instead of buying new ones.
+    const narration = loadReusableNarration(path.join(ADS_DIR, id, "main.mp3"), narrationRequest(meta.scriptDe));
+    if (!narration) console.warn(`[${id}] No matching narration — will generate via ElevenLabs + HeyGen`);
+    else if (fs.existsSync(avatar) || fs.existsSync(adAvatar)) console.log(`[${id}] Matching narration found — the cached avatar clip is reused if it was made from it`);
   }
 
   saveMetadata(patchForFactory(meta));

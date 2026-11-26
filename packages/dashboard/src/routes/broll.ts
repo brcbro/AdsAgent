@@ -7,6 +7,7 @@ import {
   safeClipName, setClipCategory, uniqueDestination, type BrollCatalogEntry,
 } from "@ai-ads/pipeline";
 import type { BrollIngest } from "../broll-ingest.js";
+import { asyncHandler } from "../http.js";
 
 /** Uploads bigger than this are refused up front; the stream is also cut off at this size. */
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
@@ -106,7 +107,8 @@ export function registerBrollRoutes(app: express.Express, ingest: BrollIngest, l
   });
 
   // Local paths (files or folders) for big batches on this machine; files are copied, the source stays untouched.
-  app.post("/api/broll/import", (req, res) => {
+  // Copies run asynchronously (clips can be several GB): the event loop, and with it every other request, keeps going.
+  app.post("/api/broll/import", asyncHandler(async (req, res) => {
     const raw = req.body?.paths;
     const paths: string[] = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(/\r?\n/) : [];
     const list = paths.map((p) => p.trim().replace(/^"(.*)"$/, "$1")).filter(Boolean);
@@ -125,25 +127,32 @@ export function registerBrollRoutes(app: express.Express, ingest: BrollIngest, l
       try { collectVideos(abs, videos); } catch (err) { skipped.push({ path: item, reason: err instanceof Error ? err.message : String(err) }); continue; }
       if (!videos.length) { skipped.push({ path: item, reason: "No MP4, MOV or WebM files" }); continue; }
       for (const source of videos) {
+        const name = safeClipName(path.basename(source));
+        // Copied under a .part name (ignored by the classifier, which now runs alongside), then renamed into place.
+        const part = path.join(dir, `${name}.${process.pid}.${Date.now()}.part`);
         try {
-          const dest = uniqueDestination(dir, safeClipName(path.basename(source)));
-          fs.copyFileSync(source, dest);
+          await fs.promises.copyFile(source, part);
+          const dest = uniqueDestination(dir, name);
+          fs.renameSync(part, dest);
           if (category) registerHumanClip(dest, category);
           imported.push({ source, file: dest });
-        } catch (err) { skipped.push({ path: source, reason: err instanceof Error ? err.message : String(err) }); }
+        } catch (err) {
+          await fs.promises.rm(part, { force: true }).catch(() => {});
+          skipped.push({ path: source, reason: err instanceof Error ? err.message : String(err) });
+        }
       }
     }
     if (imported.length) ingest.poke();
     res.json({ imported, skipped, category: category ?? "auto" });
-  });
+  }));
 
   // A person confirms or corrects the category; the clip moves to that folder and counts as confirmed from then on.
-  app.post("/api/broll/clips/category", async (req, res) => {
+  app.post("/api/broll/clips/category", asyncHandler(async (req, res) => {
     const file = String(req.body?.file ?? "");
     if (!file || !insideLibrary(file)) return res.status(400).json({ error: "Clip is not inside the B-roll library" });
     const { category, error } = resolveCategory(req.body?.category);
     if (error) return res.status(400).json({ error });
     if (!category) return res.status(400).json({ error: "Choose a category" });
     try { res.json(withUrls(await setClipCategory(file, category))); library?.poke(); } catch (err) { fail(res, err); }
-  });
+  }));
 }

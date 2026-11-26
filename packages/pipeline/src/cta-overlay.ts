@@ -59,7 +59,7 @@ async function rasterizeSvg(svgPath: string, pngPath: string): Promise<void> {
   }
   const ffmpeg = resolveFfmpegBin();
   try {
-    await run(ffmpeg, ["-y", "-i", svgPath, "-frames:v", "1", pngPath], { maxBuffer: 16 * 1024 * 1024 });
+    await run(ffmpeg, ["-y", "-i", svgPath, "-frames:v", "1", pngPath], { maxBuffer: 16 * 1024 * 1024, timeout: 60_000, killSignal: "SIGKILL" });
     return;
   } catch {
     /* ffmpeg may lack SVG support */

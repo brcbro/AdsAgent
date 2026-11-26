@@ -9,14 +9,16 @@ const LEARNING_FILE = path.join(REPO_ROOT, "data", "learning.jsonl");
 export function registerLearningRoutes(app: express.Express): void {
   app.post("/api/projects/:id/download", (req, res) => {
     const entry = {
+      ...(req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {}),
       type: "download",
       projectId: req.params.id,
-      ...req.body,
       timestamp: new Date().toISOString(),
     };
     try {
       fs.appendFileSync(LEARNING_FILE, JSON.stringify(entry) + "\n");
-    } catch {}
+    } catch (err) {
+      return res.status(500).json({ error: `Could not record the download: ${err instanceof Error ? err.message : String(err)}` });
+    }
     res.json({ ok: true });
   });
 }

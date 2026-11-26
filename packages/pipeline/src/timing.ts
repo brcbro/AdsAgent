@@ -1,4 +1,5 @@
 import type { WordTimestamp } from "@ai-ads/core";
+import { toSpokenGerman } from "./pronunciation.js";
 
 /** Spread word timings by character count when no real alignment is available. */
 export function proportionalWords(text: string, durationMs: number): WordTimestamp[] {
@@ -41,14 +42,33 @@ export function validHookText(scriptDe: string, hookDe: string | undefined): str
   return hook && squash(scriptDe).startsWith(hook) ? hook : undefined;
 }
 
-/** Where the hook ends: its own last word when the hook text is known, otherwise the first sentence end. */
+const cleanWord = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** How far from the expected index the hook's last word may sit (TTS or subtitles may split words differently). */
+const HOOK_WORD_WINDOW = 3;
+
+/**
+ * Where the hook ends: its own last word when the hook text is known, otherwise the first sentence end.
+ * ElevenLabs speaks (and times) the TTS form of the text ("KI" → "K I", "20%" → "20 Prozent"), while HeyGen
+ * subtitles and estimated timings follow the written script, so the hook is counted in both forms and its
+ * last word is looked for near those positions.
+ */
 function hookEndWord(words: WordTimestamp[] | undefined, hookText?: string): { word?: WordTimestamp; from: "hook text" | "first sentence" } {
   if (!words?.length) return { from: "first sentence" };
-  const tokens = hookText?.split(" ") ?? [];
-  if (tokens.length && words.length >= tokens.length) {
-    const last = words[tokens.length - 1];
-    const clean = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-    if (clean(last.word) === clean(tokens[tokens.length - 1])) return { word: last, from: "hook text" };
+  const written = hookText?.split(/\s+/).filter(Boolean) ?? [];
+  if (written.length) {
+    const spoken = toSpokenGerman(hookText!).split(/\s+/).filter(Boolean);
+    const lastWords = new Set([written.at(-1)!, spoken.at(-1)!].map(cleanWord).filter(Boolean));
+    let best: number | undefined;
+    let bestDistance = Infinity;
+    for (const expected of new Set([spoken.length - 1, written.length - 1])) {
+      for (let i = Math.max(0, expected - HOOK_WORD_WINDOW); i <= Math.min(words.length - 1, expected + HOOK_WORD_WINDOW); i++) {
+        if (!lastWords.has(cleanWord(words[i].word))) continue;
+        const distance = Math.abs(i - expected);
+        // Nearest match wins; on a tie the later word, so the hook is never cut before its own end.
+        if (distance < bestDistance || (distance === bestDistance && best !== undefined && i > best)) { best = i; bestDistance = distance; }
+      }
+    }
+    if (best !== undefined) return { word: words[best], from: "hook text" };
   }
   const i = words.findIndex((w, k) => endsSentence(w.word, words[k + 1]?.word));
   return { word: i >= 0 ? words[i] : undefined, from: "first sentence" };

@@ -216,12 +216,25 @@ export class AgentStore {
   }
   private retryable(job: AgentJob | undefined): AgentJob {
     if (!job || !["error", "needs_review", "canceled"].includes(job.status)) throw new Error("This job cannot be retried");
-    if (this.hasActiveJob(job.sessionId)) throw new Error("Wait for the active job in this chat first");
+    // A script awaiting review counts as active work: a chat never carries a second job next to it.
+    if (this.hasActiveJob(job.sessionId, ACTIVE)) throw new Error("Wait for the active job or the script under review in this chat first");
     if (job.attempts >= MAX_ATTEMPTS) throw new Error("Three attempts reached. Start a new brief after reviewing the error.");
     return job;
   }
+  /**
+   * True when the job has a script that never passed the review gate (canceled or superseded during
+   * script_review, or sent back by the compliance check). approve() sets autoProduce; those paths clear it.
+   */
+  static needsScriptApproval(job: Pick<AgentJob, "scriptDe" | "autoProduce">): boolean {
+    return !!job.scriptDe && !job.autoProduce;
+  }
+  /**
+   * Requeues a stopped job. A script that was never approved goes back to the review gate instead of
+   * straight to paid voice and avatar work.
+   */
   retry(id: string): AgentJob {
     const job = this.retryable(this.job(id));
+    if (AgentStore.needsScriptApproval(job)) return this.reopenScript(id);
     job.status = "queued"; job.allowVoiceRetry = true; delete job.error;
     job.updatedAt = new Date().toISOString(); job.events.push({ at: job.updatedAt, text: "Retry requested; saved script and audio will be reused where valid" });
     this.save(job, true); return job;

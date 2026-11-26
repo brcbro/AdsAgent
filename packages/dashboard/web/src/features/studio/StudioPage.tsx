@@ -94,7 +94,11 @@ function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   useHotkeys({
     "mod+s": () => void draft.saveNow(),
-    "mod+enter": () => void actions.run(actions.primary),
+    "mod+enter": () => {
+      // Not while a render is starting/stopping or a dialog (spend confirm, pickers, versions) is open.
+      if (actions.running || document.querySelector("[role=dialog][data-state=open],[role=alertdialog][data-state=open]")) return;
+      void actions.run(actions.primary);
+    },
   });
 
   useEffect(() => { if (project?.status !== "done") setAdjustingCaptions(false); }, [project?.status]);

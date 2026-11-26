@@ -32,6 +32,9 @@ export function AddClipsDialog({ open, onOpenChange, categories, initialFiles }:
   const [mode, setMode] = useState<"files" | "paths">("files");
   const [category, setCategory] = useState(AUTO);
   const [items, setItems] = useState<UploadItem[]>([]);
+  // Latest rows, read by the upload workers so a row removed while queued is skipped, not uploaded.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const [dragging, setDragging] = useState(false);
   const [paths, setPaths] = useState("");
   const [importing, setImporting] = useState(false);
@@ -65,6 +68,7 @@ export function AddClipsDialog({ open, onOpenChange, categories, initialFiles }:
       for (;;) {
         const item = queue.shift();
         if (!item || controller.signal.aborted) return;
+        if (!itemsRef.current.some((i) => i.id === item.id)) continue;
         update(item.id, { status: "uploading", progress: 0, error: undefined });
         try {
           const result = await api.uploadBroll(item.file, category, (p) => update(item.id, { progress: p * 100 }), controller.signal);
@@ -110,7 +114,7 @@ export function AddClipsDialog({ open, onOpenChange, categories, initialFiles }:
   const canStart = items.some((i) => i.status === "queued" || i.status === "error") && !uploading;
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!uploading || !o) onOpenChange(o); }} title="Add clips" size="lg"
+    <Dialog open={open} onOpenChange={(o) => { if (!uploading || o) onOpenChange(o); }} title="Add clips" size="lg"
       description="Clips are stored in data/broll/clips and classified automatically unless you choose a category."
       footer={<>
         {uploading && <Button variant="secondary" onClick={() => abort.current?.abort()}><X /> Stop</Button>}

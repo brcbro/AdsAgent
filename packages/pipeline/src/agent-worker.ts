@@ -52,6 +52,12 @@ async function execute(job: AgentJob) {
     } catch (err) { store.db.exec("ROLLBACK"); throw err; }
     if (job.status !== "running") return;
   }
+  // A saved script that was never approved (e.g. canceled while under review) waits for approval, never for spend.
+  if (AgentStore.needsScriptApproval(job)) {
+    job.status = "script_review"; job.stage = "voice";
+    checkpoint(job, "Script needs approval before voice generation");
+    return;
+  }
   // Blocking claims stop here, before any ElevenLabs or HeyGen spend. The script goes back to the
   // review gate so the wording can be fixed and approved; a plain retry would hit the same rule again.
   const blocked = checkScriptCompliance(job.scriptDe!).filter((f) => f.severity === "block");
@@ -121,7 +127,11 @@ async function main() {
     const job = store.claim(owner);
     if (!job) { await delay(); continue; }
     const heartbeat = setInterval(() => {
-      if (!store.heartbeat(job.id, owner)) process.exit(0); // Stop the process tree on cancel; no subsequent stages.
+      // A busy database (SQLITE_BUSY) must not crash the worker from a timer; the next beat retries well within the 30 s lease.
+      let alive: boolean;
+      try { alive = store.heartbeat(job.id, owner); }
+      catch (err) { console.error(`[worker] Heartbeat for ${job.id} failed; retrying: ${safeError(err)}`); return; }
+      if (!alive) process.exit(0); // Stop the process tree on cancel; no subsequent stages.
     }, 2000);
     try { await execute(job); }
     catch (err) {

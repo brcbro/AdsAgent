@@ -1,7 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import {
   type Beat,
   Segment,
@@ -21,7 +19,8 @@ import {
 import { generateAvatarClip } from "./heygen.js";
 import { publishToVideoFolder } from "./publish.js";
 import { saveRenderVersion } from "./versions.js";
-import { synthesize } from "./elevenlabs.js";
+import { loadReusableNarration, narrationRequest, synthesize } from "./elevenlabs.js";
+import { ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
 import { getAvatarLook, getVoice, type HeyGenAvatar } from "./heygen.js";
 import { config } from "./config.js";
 import { hookEnd, parseSilenceDetect, proportionalWords, validHookText, wordsFromSrt, type Pause } from "./timing.js";
@@ -63,15 +62,7 @@ function inferGender(name?: string): "male" | "female" {
   return "female";
 }
 
-const run = promisify(execFile);
-
-async function probeDurationMs(file: string): Promise<number> {
-  const { stdout } = await run("ffprobe", [
-    "-v", "error", "-show_entries", "format=duration",
-    "-of", "default=noprint_wrappers=1:nokey=1", file,
-  ]);
-  return Math.round(parseFloat(stdout.trim()) * 1000);
-}
+const probeDurationMs = probeMediaDurationMs;
 
 /**
  * The cuts of an earlier render, reused when only captions or music changed. A different script or hook
@@ -94,9 +85,9 @@ function readSavedBeats(beatsPath: string, meta: ProjectMetadata): Beat[] | unde
 /** Real pauses in the voice track, used to hand over from the hook to B-roll between sentences. */
 async function detectPauses(file: string): Promise<Pause[]> {
   try {
-    const { stderr } = await run(resolveFfmpegBin(), [
+    const { stderr } = await runMedia(resolveFfmpegBin(), [
       "-hide_banner", "-nostats", "-i", file, "-vn", "-af", "silencedetect=noise=-35dB:d=0.15", "-f", "null", "-",
-    ], { maxBuffer: 16 * 1024 * 1024 });
+    ], { maxBuffer: 16 * 1024 * 1024, timeoutMs: ffmpegTimeoutMs() });
     return parseSilenceDetect(stderr);
   } catch {
     return []; // Falls back to the word timings.
@@ -168,8 +159,12 @@ export async function runProduce(
 
     if (options.elevenLabs) {
       const audioPath = path.join(dir, "main.mp3");
-      console.log(`[${meta.id}] ElevenLabs ${config.elevenLabsModel()} TTS...`);
-      const tts = await synthesize(meta.scriptDe, audioPath);
+      // A rerun (HeyGen poll timeout, render crash) keeps the exact same audio: no second TTS purchase, and
+      // HeyGen's checkpoint, keyed on these audio bytes, resumes or reuses the avatar video instead of buying another.
+      const cached = loadReusableNarration(audioPath, narrationRequest(meta.scriptDe));
+      if (cached) console.log(`[${meta.id}] Reusing matching ElevenLabs narration (main.mp3)`);
+      else console.log(`[${meta.id}] ElevenLabs ${config.elevenLabsModel()} TTS...`);
+      const tts = cached ?? await synthesize(meta.scriptDe, audioPath);
       seg.words = tts.words;
       seg.audioPath = audioPath;
       console.log(
@@ -292,7 +287,8 @@ export function saveHeygenWords(meta: ProjectMetadata, durationMs: number, subti
   }
   if (!words.length) words = proportionalWords(meta.scriptDe, durationMs);
   ensureDir(adDir(meta.id));
-  fs.writeFileSync(heygenWordsPath(meta.id), JSON.stringify({ scriptDe: meta.scriptDe, voiceId: meta.avatar.voiceId, voiceModel: config.heygenVoiceModel(), source, words }, null, 2));
+  fs.writeFileSync(heygenWordsPath(meta.id), JSON.stringify({ scriptDe: meta.scriptDe, voiceId: meta.avatar.voiceId, voiceModel: config.heygenVoiceModel(),
+    avatarId: meta.avatar.heygenAvatarId, aspectRatio: meta.aspectRatio === "9:16" ? "9:16" : "16:9", source, words }, null, 2));
   console.log(`[${meta.id}] Caption timings: ${source === "srt" ? "HeyGen subtitles" : "estimated from clip length"}`);
   return words;
 }

@@ -86,3 +86,14 @@ test("A winner whose 7-day hook rate fell more than 30% is flagged fatigued", ()
   assert.equal(win.isWinner, true); assert.equal(win.isFatigued, true);
   assert.equal(scores.find((s) => s.adId === "meta:b")!.isFatigued, false);
 });
+
+test("Fatigue compares the raw 7-day rates with the raw 30-day rates, not with the shrunk ones", () => {
+  // Raw 30-day hook 0.40, shrunk toward the group mean ≈ 0.33. A 7-day hook of 0.25 is a 37% drop on the raw rate.
+  const totals = [
+    base({ adId: "meta:win", videoPlays3s: 8000, linkClicks: 900, conversions: 50, conversionValue: 5000 }),
+    base({ adId: "meta:b" }), base({ adId: "meta:c", videoPlays3s: 3000 }),
+  ];
+  const recent = [base({ adId: "meta:win", days: 7, impressions: 5000, spend: 80, videoPlays3s: 1250, linkClicks: 225 })];
+  const win = computeScores({ totals, recent }).find((s) => s.adId === "meta:win")!;
+  assert.equal(win.isWinner, true); assert.equal(win.isFatigued, true);
+});

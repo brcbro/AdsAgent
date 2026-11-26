@@ -2,43 +2,32 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { adDir, ensureDir } from "@ai-ads/core";
-import { config } from "./config.js";
-import { synthesize, type TtsResult } from "./elevenlabs.js";
+import { loadReusableNarration, narrationRequest, synthesize, ttsPathFor, type TtsResult } from "./elevenlabs.js";
 import { loadMetadata, runProduce, saveMetadata } from "./produce.js";
 import { prepareVoicePreviewSource } from "./voice-preview-source.js";
 
-export function voiceMatchesRequest(saved: { scriptDe?: string; modelId?: string; voiceId?: string; languageCode?: string },
-  request: { scriptDe: string; modelId: string; voiceId: string; languageCode: string }): boolean {
-  return saved.scriptDe === request.scriptDe && saved.modelId === request.modelId &&
-    saved.voiceId === request.voiceId && saved.languageCode === request.languageCode;
-}
+export { voiceMatchesRequest } from "./elevenlabs.js";
 
 export async function ensureNarration(id: string, sourceId?: string): Promise<TtsResult> {
   const meta = loadMetadata(id);
   if (!meta) throw new Error(`Missing project ${id}`);
   const dir = ensureDir(adDir(id));
   const audioPath = path.join(dir, "main.mp3");
-  const request = { scriptDe: meta.scriptDe, modelId: config.elevenLabsModel(),
-    voiceId: config.elevenLabsVoiceId(), languageCode: config.elevenLabsLanguage() };
+  const request = narrationRequest(meta.scriptDe);
   let reused = false;
   let savedTts: TtsResult | undefined;
   // Never reuse narration after the text, voice, model, or language changes.
   for (const cacheId of [id, sourceId].filter(Boolean) as string[]) {
     const sourceAudio = path.join(adDir(cacheId), "main.mp3");
-    const sourceTimings = path.join(adDir(cacheId), "main.tts.json");
-    if (fs.existsSync(sourceAudio) && fs.existsSync(sourceTimings)) {
-      try {
-        if (voiceMatchesRequest(JSON.parse(fs.readFileSync(sourceTimings, "utf8")), request)) {
-          if (cacheId !== id) {
-            fs.copyFileSync(sourceAudio, audioPath);
-            fs.copyFileSync(sourceTimings, path.join(dir, "main.tts.json"));
-          }
-          reused = true;
-          savedTts = JSON.parse(fs.readFileSync(sourceTimings, "utf8"));
-          break;
-        }
-      } catch { /* An unreadable cache should generate fresh narration. */ }
+    const cached = loadReusableNarration(sourceAudio, request);
+    if (!cached) continue;
+    if (cacheId !== id) {
+      fs.copyFileSync(sourceAudio, audioPath);
+      fs.copyFileSync(ttsPathFor(sourceAudio), ttsPathFor(audioPath));
     }
+    reused = true;
+    savedTts = cached;
+    break;
   }
   meta.status = "generating";
   saveMetadata(meta);

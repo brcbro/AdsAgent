@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { Beat, WordTimestamp } from "@ai-ads/core";
+import { ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
 import {
   appendCtaArrowToAss,
   ctaButtonOverlayFilters,
@@ -12,8 +11,46 @@ import {
   ensureCtaButtonPngs,
 } from "./cta-overlay.js";
 
-const run = promisify(execFile);
 const FPS = 30;
+
+/**
+ * Where to start reading a B-roll clip so the whole beat fits inside it. A start too close to the clip's end
+ * would give ffmpeg a short segment, and concat would then pull every later shot (and the lip-sync) early.
+ */
+export function clampClipInMs(clipInMs: number | undefined, clipDurationMs: number | undefined, beatMs: number): number {
+  const start = Math.max(0, clipInMs ?? 0);
+  if (!clipDurationMs || !Number.isFinite(clipDurationMs) || clipDurationMs <= 0) return start;
+  return Math.max(0, Math.min(start, Math.floor(clipDurationMs - beatMs)));
+}
+
+/** B-roll beats with their clip start clamped to each clip's real length (clips that cannot be probed are left as they are). */
+export async function clampBrollToClipLengths(beats: Beat[], probe: (file: string) => Promise<number> = probeMediaDurationMs): Promise<Beat[]> {
+  const lengths = new Map<string, number | undefined>();
+  for (const b of beats) {
+    if (b.kind !== "broll" || !b.clipPath || lengths.has(b.clipPath)) continue;
+    lengths.set(b.clipPath, await probe(b.clipPath).catch(() => undefined));
+  }
+  return beats.map((b) => {
+    if (b.kind !== "broll" || !b.clipPath) return b;
+    const clipInMs = clampClipInMs(b.clipInMs, lengths.get(b.clipPath), b.endMs - b.startMs);
+    return clipInMs === (b.clipInMs ?? 0) ? b : { ...b, clipInMs };
+  });
+}
+
+/** The ffmpeg command line after the inputs. A muted avatar without music has no audio stream at all. */
+export function buildFfmpegOutputArgs(opts: { filterScript: string; muteAvatar: boolean; musicPath?: string; durSec: number; outFile: string }): string[] {
+  const silent = opts.muteAvatar && !opts.musicPath;
+  return [
+    "-filter_complex_script", opts.filterScript,
+    "-map", "[vout]",
+    ...(silent ? ["-an"] : ["-map", "[aout]"]),
+    "-t", opts.durSec.toFixed(3),
+    "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+    ...(silent ? [] : ["-c:a", "aac", "-b:a", "192k"]),
+    "-movflags", "+faststart",
+    opts.outFile,
+  ];
+}
 
 export function resolveFfmpegBin(): string {
   if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
@@ -187,7 +224,7 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
   }
   fs.writeFileSync(assPath, assContent);
 
-  const timeline = [...beats].sort((a, b) => a.startMs - b.startMs);
+  const timeline = (await clampBrollToClipLengths(beats)).sort((a, b) => a.startMs - b.startMs);
   const brollPaths = [...new Set(timeline.filter((b) => b.kind === "broll" && b.clipPath).map((b) => b.clipPath!))];
   const clipInputIdx = new Map<string, number>();
   brollPaths.forEach((p, i) => clipInputIdx.set(p, i + 1));
@@ -223,8 +260,10 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
     if (beat.kind === "broll" && beat.clipPath) {
       const idx = clipInputIdx.get(beat.clipPath)!;
       const clipStart = ((beat.clipInMs ?? 0) / 1000).toFixed(3);
+      // Safety net: a clip shorter than its beat holds its last frame, so every segment is exactly `dur` long.
       filters.push(
-        `[${idx}:v]trim=start=${clipStart}:duration=${dur},setpts=PTS-STARTPTS,${fitBroll}[${seg}]`,
+        `[${idx}:v]trim=start=${clipStart}:duration=${dur},setpts=PTS-STARTPTS,${fitBroll},` +
+          `tpad=stop_mode=clone:stop_duration=${dur},trim=duration=${dur},setpts=PTS-STARTPTS[${seg}]`,
       );
     } else {
       const start = (beat.startMs / 1000).toFixed(3);
@@ -282,41 +321,12 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
   const filterScript = path.join(workDir, "filter.txt");
   fs.writeFileSync(filterScript, [...filters, ...audioFilters].join(";"));
 
-  const args = [
-    ...inputs,
-    "-filter_complex_script",
-    filterScript,
-    "-map",
-    "[vout]",
-    "-map",
-    muteAvatar && !musicPath ? "0:a?" : "[aout]",
-    "-t",
-    durSec.toFixed(3),
-    "-c:v",
-    "libx264",
-    "-preset",
-    "fast",
-    "-crf",
-    "18",
-    "-c:a",
-    "aac",
-    "-b:a",
-    "192k",
-    "-movflags",
-    "+faststart",
-    outFile,
-  ];
-
-  if (muteAvatar && !musicPath) {
-    const mapIdx = args.indexOf("-map");
-    args.splice(mapIdx, 2);
-    args.push("-an");
-  }
+  const args = [...inputs, ...buildFfmpegOutputArgs({ filterScript, muteAvatar, musicPath, durSec, outFile })];
 
   const brollCount = timeline.filter((b) => b.kind === "broll").length;
   console.log(`[ffmpeg] Concat ${timeline.length} segments (${brollCount} B-roll video cuts) + captions…`);
   const t0 = Date.now();
-  await run(resolveFfmpegBin(), args, { maxBuffer: 128 * 1024 * 1024 });
+  await runMedia(resolveFfmpegBin(), args, { maxBuffer: 128 * 1024 * 1024, timeoutMs: ffmpegTimeoutMs(durationMs) });
   console.log(`[ffmpeg] Done (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
   return outFile;
 }

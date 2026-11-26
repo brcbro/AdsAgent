@@ -5,9 +5,13 @@ import { config } from "../../../pipeline/src/config.js";
 import {
   PRIVATE_AVATAR_CATALOG, cachedPrivateAvatars, cachedPublicAvatars, refreshAvatarCatalog, refreshPrivateAvatarCatalog,
 } from "../../../pipeline/src/avatar-catalog.js";
+import { asyncHandler, rejectCrossSite } from "../http.js";
 
 const VOICE_TTL_MS = 15 * 60_000;
 const voiceCache = new Map<string, { at: number; voices: HeyGenVoice[] }>();
+/** An avatar's own voice (all looks of one avatar share it); expires like the voice list and on a catalog refresh. */
+const AVATAR_VOICE_TTL_MS = 60 * 60_000;
+const avatarVoices = new Map<string, { at: number; voice: HeyGenVoice | null; groupId?: string }>();
 let privateRefresh: Promise<HeyGenAvatar[]> | undefined;
 
 function expiredImage(avatar: HeyGenAvatar): boolean {
@@ -38,7 +42,8 @@ function page<T>(items: T[], req: express.Request) {
 }
 
 export function registerAvatarRoutes(app: express.Express): void {
-  app.get("/api/avatars", async (req, res) => {
+  // These GETs call HeyGen (private catalog, live voices), so another site must not be able to trigger them.
+  app.get("/api/avatars", rejectCrossSite, asyncHandler(async (req, res) => {
     const ownership = req.query.ownership === "private" ? "private" : "public";
     let avatars: HeyGenAvatar[];
     if (ownership === "private") {
@@ -68,16 +73,17 @@ export function registerAvatarRoutes(app: express.Express): void {
     }
     const { slice, ...meta } = page(avatars, req);
     res.json({ avatars: slice, ownership, ...meta });
-  });
+  }));
 
   app.get("/api/avatars/count", (_req, res) => {
     res.json({ total: cachedPublicAvatars().length, private: cachedPrivateAvatars().length, source: "heygen-public-library" });
   });
 
-  app.post("/api/avatars/refresh", async (_req, res) => {
+  app.post("/api/avatars/refresh", asyncHandler(async (_req, res) => {
     try {
       const { avatars, privateCount, privateError, defaultRepaired, defaultAvatarId } = await refreshAvatarCatalog();
       voiceCache.clear();
+      avatarVoices.clear();
       res.json({
         avatars: avatars.slice(0, 48), total: avatars.length, page: 1, limit: 48, pages: Math.ceil(avatars.length / 48),
         privateCount, privateError, defaultRepaired, defaultAvatarId,
@@ -85,32 +91,31 @@ export function registerAvatarRoutes(app: express.Express): void {
     } catch (e) {
       res.status(500).json({ error: (e as Error).message });
     }
-  });
+  }));
 
   /**
    * The avatar's own voice, chosen automatically when the avatar is picked. All looks of one avatar
    * (same group) share it. The voice is spoken by HeyGen through its ElevenLabs engine (HEYGEN_VOICE_MODEL).
    */
-  const avatarVoices = new Map<string, { voice: HeyGenVoice | null; groupId?: string }>();
-  app.get("/api/heygen/avatars/:id/voice", async (req, res) => {
+  app.get("/api/heygen/avatars/:id/voice", rejectCrossSite, asyncHandler(async (req, res) => {
     const id = req.params.id;
     if (!/^[A-Za-z0-9_.-]{1,120}$/.test(id)) return res.status(400).json({ error: "Invalid avatar" });
     try {
       let hit = avatarVoices.get(id);
-      if (!hit) {
+      if (!hit || Date.now() - hit.at >= AVATAR_VOICE_TTL_MS) {
         const look = await getAvatarLook(id);
         const voice = look.default_voice_id ? await getVoice(look.default_voice_id) : null;
-        hit = { voice, groupId: look.group_id };
+        hit = { at: Date.now(), voice, groupId: look.group_id };
         avatarVoices.set(id, hit);
       }
       res.json({ avatarId: id, groupId: hit.groupId ?? null, voice: hit.voice, voiceModel: config.heygenVoiceModel() });
     } catch (e) {
       res.status(502).json({ error: (e as Error).message });
     }
-  });
+  }));
 
   /** HeyGen voices: type=private (your own) or public (HeyGen library, German by default). */
-  app.get("/api/heygen/voices", async (req, res) => {
+  app.get("/api/heygen/voices", rejectCrossSite, asyncHandler(async (req, res) => {
     const type = req.query.type === "public" ? "public" : "private";
     const language = type === "public" ? String(req.query.language ?? "German") || undefined : undefined;
     try {
@@ -123,5 +128,5 @@ export function registerAvatarRoutes(app: express.Express): void {
     } catch (e) {
       res.status(502).json({ error: (e as Error).message });
     }
-  });
+  }));
 }

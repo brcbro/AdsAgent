@@ -134,7 +134,10 @@ export class PerformanceStore {
     const stmt = this.db.prepare("INSERT OR REPLACE INTO suggestions(id,project_id,session_id,kind,status,doc,created_at) VALUES(?,?,?,?,?,?,?)");
     this.db.exec("BEGIN");
     try {
-      this.db.prepare(`DELETE FROM suggestions WHERE ${where.sql}`).run(...where.args);
+      // Accepted and dismissed suggestions are decisions, not regenerable output: they stay even when the
+      // generator no longer proposes them, so an accepted one that later goes bad is still measured.
+      // One that is proposed again is replaced in place (same id) with its status carried over below.
+      this.db.prepare(`DELETE FROM suggestions WHERE ${where.sql} AND status NOT IN ('accepted','dismissed')`).run(...where.args);
       for (const s of list) {
         const prev = existing.get(s.id);
         const doc: Suggestion = prev ? { ...s, status: prev.status, acceptedAt: prev.acceptedAt, snapshot: prev.snapshot, outcome: prev.outcome, createdAt: prev.createdAt } : s;
@@ -234,6 +237,24 @@ export class PerformanceStore {
   linkAdToProject(adId: string, projectId: string | null, variantKey: string | null = null) {
     const info = this.db.prepare("UPDATE platform_ads SET project_id=?, variant_key=? WHERE id=?").run(projectId, variantKey, adId);
     if (!info.changes) throw new Error("Ad not found");
+  }
+  /**
+   * Link set by hand in the UI. Unlinking (null) is remembered so sync and rescore don't re-link the ad
+   * from its name; linking again forgets it. project_id itself stays NULL for an unlinked ad.
+   */
+  setManualLink(adId: string, projectId: string | null, variantKey: string | null): void {
+    this.linkAdToProject(adId, projectId, projectId === null ? null : variantKey);
+    const ids = this.manuallyUnlinkedAds();
+    if (projectId === null) ids.add(adId); else ids.delete(adId);
+    this.setSetting("manuallyUnlinkedAds", JSON.stringify([...ids]));
+  }
+  manuallyUnlinkedAds(): Set<string> {
+    try { return new Set(JSON.parse(this.setting("manuallyUnlinkedAds", "[]")) as string[]); } catch { return new Set(); }
+  }
+  /** The stored link of one ad; undefined when the ad is unknown. */
+  adLink(adId: string): { projectId: string | null; variantKey: string | null } | undefined {
+    const r = this.db.prepare("SELECT project_id, variant_key FROM platform_ads WHERE id=?").get(adId);
+    return r ? { projectId: r.project_id === null ? null : String(r.project_id), variantKey: r.variant_key === null ? null : String(r.variant_key) } : undefined;
   }
 
   upsertMetrics(rows: AdMetricsDaily[]) {

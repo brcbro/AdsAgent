@@ -25,6 +25,10 @@ export const AskSection = forwardRef<AskHandle, {
   const [result, setResult] = useState<{ question: string; focus: AskFocus | null; answer: AskAnswer } | null>(null);
   const [briefing, setBriefing] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
+  // Each question is a paid LLM call: one at a time (set synchronously, so a double Enter can't
+  // send twice), and only the newest question's answer is ever shown.
+  const inFlight = useRef(false);
+  const latest = useRef(0);
   const section = useRef<HTMLElement>(null);
   const navigate = useNavigate();
   useImperativeHandle(ref, () => ({
@@ -37,12 +41,19 @@ export const AskSection = forwardRef<AskHandle, {
 
   async function ask(q = question) {
     const text = q.trim();
-    if (!text) return;
+    if (!text || !llmConfigured || inFlight.current) return;
+    const id = ++latest.current;
+    inFlight.current = true;
     setQuestion(text);
     setAsking(true);
-    try { setResult({ question: text, focus, answer: await api.askPerformance(text, focus?.adId) }); }
-    catch (err) { toast.error("Couldn't answer", { description: errorMessage(err) }); }
-    finally { setAsking(false); }
+    try {
+      const answer = await api.askPerformance(text, focus?.adId);
+      if (id === latest.current) setResult({ question: text, focus, answer });
+    } catch (err) {
+      if (id === latest.current) toast.error("Couldn't answer", { description: errorMessage(err) });
+    } finally {
+      if (id === latest.current) { inFlight.current = false; setAsking(false); }
+    }
   }
 
   async function followUp(f: NonNullable<AskAnswer["followUp"]>) {
@@ -68,7 +79,7 @@ export const AskSection = forwardRef<AskHandle, {
           <Textarea ref={input} aria-label="Your question" value={question} maxLength={500} className="min-h-12 min-w-0 flex-1"
             placeholder={focus ? "What do you want to know about this ad?" : "e.g. Which hook type should the next five ads use?"}
             onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void ask(); } }} />
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void ask(); } }} />
           <Button type="submit" variant="primary" loading={asking} disabled={!llmConfigured || !question.trim()} data-testid="perf-ask-submit"><Send /> Ask</Button>
         </form>
         <div className="mt-2 flex flex-wrap gap-1.5">

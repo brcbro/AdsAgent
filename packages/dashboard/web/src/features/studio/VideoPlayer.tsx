@@ -36,7 +36,7 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
   const preset = presets.find((p) => p.id === (captions?.presetId ?? "meta-clean"));
   const previewActive = !sourceClip && livePreview && !!preview.data;
   const src = sourceClip
-    ? `/api/video/${encodeURIComponent(project.id)}/source.mp4?v=${encodeURIComponent(project.updatedAt)}`
+    ? `/api/video/${encodeURIComponent(project.id)}/source.mp4?v=${encodeURIComponent(videoVersion ?? "")}`
     : previewActive ? `/api/projects/${encodeURIComponent(project.id)}/caption-preview/video?v=${encodeURIComponent(videoVersion ?? "")}` : videoUrl(project.id, videoVersion);
 
   useEffect(() => { if (inspectorTab === "captions" && preview.data) setLivePreview(true); }, [inspectorTab, preview.data]);

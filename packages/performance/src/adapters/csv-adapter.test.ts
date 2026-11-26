@@ -16,8 +16,25 @@ test("Numbers in German and English locale formats, percentages and currency sym
   assert.equal(parseNumber("1.234"), 1234); assert.equal(parseNumber("3.5"), 3.5);
 });
 
+test("A leading zero is never a thousands group: 0.125 and 0,125 are decimals", () => {
+  assert.equal(parseNumber("0.125"), 0.125); assert.equal(parseNumber("0,125"), 0.125);
+  assert.equal(parseNumber("12.345"), 12345); assert.equal(parseNumber("12,345"), 12345);
+});
+
 test("Dates in ISO, German and US formats", () => {
   assert.equal(parseDate("2026-10-19"), "2026-10-19"); assert.equal(parseDate("19.10.2026"), "2026-10-19"); assert.equal(parseDate("10/19/2026"), "2026-10-19");
+});
+
+test("Month-name dates keep their calendar day in every time zone", () => {
+  const tz = process.env.TZ;
+  try {
+    for (const zone of ["Asia/Tokyo", "Asia/Kolkata", "Europe/Berlin", "America/Los_Angeles", "UTC"]) {
+      process.env.TZ = zone;
+      assert.equal(parseDate("Jun 17, 2026"), "2026-06-17", zone);
+      assert.equal(parseDate("17 Jun 2026"), "2026-06-17", zone);
+      assert.equal(parseDate("June 1, 2026"), "2026-06-01", zone);
+    }
+  } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
 });
 
 const META = `Reporting starts,Day,Ad name,Ad ID,Campaign name,Ad set name,Impressions,Reach,Amount spent (EUR),Link clicks,Clicks (all),3-second video plays,ThruPlays,Video plays at 25%,Video plays at 100%,Purchases,Purchases conversion value

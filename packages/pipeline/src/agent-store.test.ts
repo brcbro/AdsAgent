@@ -153,3 +153,28 @@ test("Stopped jobs reopen for script editing; finished videos can be sent back w
     assert.deepEqual(store.searchSessions("Active"), [active.id]);
   } finally { store.close(); }
 });
+
+test("A script canceled during review goes back to review on retry, never straight to paid work", () => {
+  const store = new AgentStore(":memory:");
+  try {
+    const session = store.newSession();
+    const created = store.enqueue(session.id, "Video", 20, false);
+    const job = store.claim("worker")!; job.status = "script_review"; job.scriptDe = "Ein deutsches Skript, das noch niemand freigegeben hat.";
+    assert.equal(store.checkpoint(job, "worker"), true);
+    store.cancel(created.id);
+    const retried = store.retry(created.id);
+    assert.equal(retried.status, "script_review", "the unapproved script waits for approval");
+    assert.equal(store.claim("worker"), undefined, "nothing is queued for voice or avatar work");
+    assert.equal(AgentStore.needsScriptApproval(store.job(created.id)!), true);
+
+    // A superseded review behaves the same, and a pending review blocks retrying other jobs in the chat.
+    const failed = store.enqueue(session.id, "Second", 20, true);
+    assert.equal(store.job(created.id)?.status, "canceled", "superseded by the new brief");
+    const run = store.claim("worker")!; run.status = "error"; run.scriptDe = "Ein freigegebenes Skript."; store.checkpoint(run, "worker");
+    assert.equal(store.retry(created.id).status, "script_review");
+    assert.throws(() => store.retry(failed.id), /under review/);
+    store.cancel(created.id);
+    // An approved (autoProduce) script still retries straight into production.
+    assert.equal(store.retry(failed.id).status, "queued");
+  } finally { store.close(); }
+});

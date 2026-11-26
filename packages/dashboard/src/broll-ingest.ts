@@ -36,9 +36,11 @@ export function installBrollIngest(opts: { busy: () => boolean; /** After every 
       append(`Ingest failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       running = false;
-      opts.onRun?.();
-      // A trigger that arrived mid-run only matters if something is still waiting.
-      if (requested && !closing) { requested = false; if (hasPendingWork(Date.now(), skip)) void runNow(); }
+      try {
+        opts.onRun?.();
+        // A trigger that arrived mid-run only matters if something is still waiting.
+        if (requested && !closing) { requested = false; if (hasPendingWork(Date.now(), skip)) void runNow(); }
+      } catch (err) { append(`Scan failed: ${err instanceof Error ? err.message : String(err)}`); }
     }
   }
 

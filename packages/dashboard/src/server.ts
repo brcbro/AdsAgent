@@ -6,6 +6,7 @@ import { SESSION_VIDEO_DIR, VIDEO_SESSION, ensureDir } from "@ai-ads/core";
 import { installAgentDashboard } from "./agent-dashboard.js";
 import { installBrollIngest } from "./broll-ingest.js";
 import type { DashboardContext } from "./context.js";
+import { jsonErrorHandler } from "./http.js";
 import { renderState } from "./render-state.js";
 import { DASHBOARD_HOST, localOnlyGuard } from "./security.js";
 import { registerAvatarRoutes } from "./routes/avatars.js";
@@ -63,6 +64,13 @@ app.get(/^\/(?!api\/|data\/).*/, (_req, res) => {
   res.sendFile(index);
 });
 
+// Errors from any route (including rejected async handlers) come back as JSON, never as Express' HTML page.
+app.use(jsonErrorHandler);
+
+// A stray rejection or exception in a timer or background task is logged; it must not take the dashboard down mid-render.
+process.on("unhandledRejection", (reason) => { console.error("[dashboard] unhandled rejection:", reason); });
+process.on("uncaughtException", (err) => { console.error("[dashboard] uncaught exception:", err); });
+
 async function isDashboardRunning(port: number): Promise<boolean> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/projects`);
@@ -92,5 +100,6 @@ server.on("error", async (err: NodeJS.ErrnoException) => {
     console.error(`  Free it: lsof -ti :${PORT} | xargs kill\n`);
     process.exit(1);
   }
-  throw err;
+  console.error(`\n  Dashboard server failed: ${err.message}\n`);
+  process.exit(1);
 });

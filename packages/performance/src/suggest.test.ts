@@ -71,8 +71,9 @@ test("Store keeps accepted/dismissed status when suggestions are regenerated and
   store.setSuggestionStatus(a[0].id, "accepted");
   store.replaceSuggestions(a, { scope: "account" });
   assert.equal(store.suggestions()[0].status, "accepted");
+  // An accepted suggestion the generator no longer proposes is kept, so its outcome is still measured.
   store.replaceSuggestions([], { scope: "account" });
-  assert.equal(store.suggestions().length, 0);
+  assert.equal(store.suggestions().length, 1); assert.equal(store.suggestions()[0].status, "accepted");
   const p = projectSuggestions("p", { ads: [ad("meta:1", "x", { projectId: "p", variantKey: "h1" }), ad("meta:2", "y", { projectId: "p", variantKey: "h2" })], scores: [score("meta:1", 0.2), score("meta:2", 0.8)], teardowns: [], patterns: [] });
   store.replaceSuggestions(p, { scope: "project", projectId: "p" });
   store.replaceSuggestions(a, { scope: "account" });
@@ -92,5 +93,21 @@ test("Regenerating suggestions keeps the acceptance time, KPI snapshot and outco
   const kept = store.suggestions({ status: ["accepted"] })[0];
   assert.equal(kept.acceptedAt, "2026-10-01T00:00:00Z"); assert.equal(kept.snapshot?.hookRate, 0.2); assert.equal(kept.outcome?.status, "improved");
   assert.match(kept.rationale, /hook rate 30\.0%/, "the fresh rationale still comes through");
+  store.close();
+});
+
+test("Accepted and dismissed suggestions survive a rescore that no longer proposes them; open ones are dropped", () => {
+  const store = new PerformanceStore(":memory:");
+  const a = accountSuggestions([score("meta:1", 1, { isWinner: true })], [ad("meta:1", "A")]);
+  const b = accountSuggestions([score("meta:2", 1, { isWinner: true })], [ad("meta:2", "B")]);
+  const c = accountSuggestions([score("meta:3", 1, { isWinner: true })], [ad("meta:3", "C")]);
+  store.replaceSuggestions([...a, ...b, ...c], { scope: "account" });
+  store.setSuggestionStatus(a[0].id, "accepted", { at: "2026-10-01T00:00:00Z" });
+  store.setSuggestionStatus(b[0].id, "dismissed");
+  store.replaceSuggestions([], { scope: "account" });
+  assert.deepEqual(store.suggestions().map((s) => s.status).sort(), ["accepted", "dismissed"]);
+  store.replaceSuggestions(a, { scope: "account" });
+  assert.equal(store.suggestions().filter((s) => s.id === a[0].id).length, 1, "proposed again: replaced in place, no duplicate");
+  assert.equal(store.suggestions().find((s) => s.id === a[0].id)?.acceptedAt, "2026-10-01T00:00:00Z");
   store.close();
 });

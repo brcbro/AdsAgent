@@ -2,7 +2,9 @@ import type express from "express";
 import { DEFAULT_MUSIC, ProjectMetadata, savedAvatarClip } from "@ai-ads/core";
 import { loadMetadata, saveMetadata } from "@ai-ads/pipeline";
 import type { DashboardContext } from "../context.js";
+import { asyncHandler } from "../http.js";
 import { renderState, restoreCanceledRender, startProduce, stopProduce } from "../render-state.js";
+import { mergeClientMetadata } from "./projects.js";
 
 function mergeMusic(meta: ProjectMetadata): NonNullable<ProjectMetadata["music"]> {
   return {
@@ -18,11 +20,44 @@ function mergeMusic(meta: ProjectMetadata): NonNullable<ProjectMetadata["music"]
 export function registerProductionRoutes(app: express.Express, ctx: DashboardContext): void {
   const { isRendering, agent: agentDashboard } = ctx;
 
+  /**
+   * The editor's form laid over the saved project (pipeline-owned fields such as status, error and
+   * outputFile keep their on-disk values; a partial body never wipes the script or the presenter),
+   * then validated. A project known only by its folder starts from an empty record.
+   */
+  function prepareRender(id: string, body: unknown, status: "generating" | "rendering") {
+    const existing = loadMetadata(id);
+    const merged = mergeClientMetadata(existing ?? {}, body, id);
+    merged.status = status;
+    delete merged.error;
+    merged.createdAt ??= new Date().toISOString();
+    const music = mergeMusic(merged as ProjectMetadata);
+    delete music.startOffsetMs;
+    merged.music = music;
+    if (!merged.captions) merged.captions = { presetId: "meta-clean", fontSize: 32 };
+    return ProjectMetadata.safeParse(merged);
+  }
+
+  /** Starts the child; if that throws, the project is not left showing "generating". */
+  function start(id: string, opts: Parameters<typeof startProduce>[1]): void {
+    try {
+      startProduce(id, opts);
+    } catch (err) {
+      restoreCanceledRender(id);
+      throw err;
+    }
+  }
+
   /** Save form + produce video with the selected HeyGen avatar and voice, then B-roll, captions and music. */
   app.post("/api/projects/:id/send", (req, res) => {
     if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });
 
-    const meta = req.body as ProjectMetadata;
+    const id = req.params.id;
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    // Avatar videos: presenter for the hook, then B-roll for the body (no fixed length or whole-video mode).
+    const result = prepareRender(id, { ...body, avatarUntil: "hook", fullAvatar: false }, "generating");
+    if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
+    const meta = result.data;
     if (!meta.avatar?.heygenAvatarId) {
       return res.status(400).json({ error: "Select an avatar first" });
     }
@@ -30,19 +65,8 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
       return res.status(400).json({ error: "Script is required" });
     }
 
-    meta.id = req.params.id;
-    // Avatar videos: presenter for the hook, then B-roll for the body (no fixed length or whole-video mode).
-    meta.avatarUntil = "hook";
-    meta.fullAvatar = false;
-    meta.status = "generating";
-    meta.updatedAt = new Date().toISOString();
-    meta.music = mergeMusic(meta);
-    delete meta.music!.startOffsetMs;
-    if (!meta.captions) meta.captions = { presetId: "meta-clean", fontSize: 32 };
-    if (!meta.createdAt) meta.createdAt = new Date().toISOString();
-
     saveMetadata(meta);
-    startProduce(meta.id, { shuffleBroll: true });
+    start(meta.id, { shuffleBroll: true });
 
     res.json({ ok: true, status: "started", id: meta.id });
   });
@@ -51,23 +75,18 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
   app.post("/api/projects/:id/recaption", (req, res) => {
     if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });
 
-    const meta = req.body as ProjectMetadata;
     if (!savedAvatarClip(req.params.id)) {
       return res.status(400).json({
         error: "No saved source clip — create an avatar video first",
       });
     }
 
-    meta.id = req.params.id;
-    meta.status = "rendering";
-    meta.updatedAt = new Date().toISOString();
-    meta.music = mergeMusic(meta);
-    delete meta.music!.startOffsetMs;
-    if (!meta.captions) meta.captions = { presetId: "meta-clean", fontSize: 32 };
-    if (!meta.createdAt) meta.createdAt = loadMetadata(meta.id)?.createdAt ?? new Date().toISOString();
+    const result = prepareRender(req.params.id, req.body, "rendering");
+    if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
+    const meta = result.data;
 
     saveMetadata(meta);
-    startProduce(meta.id, { skipHeygen: true });
+    start(meta.id, { skipHeygen: true });
 
     res.json({ ok: true, status: "recaption", id: meta.id });
   });
@@ -83,7 +102,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     });
   });
 
-  app.post("/api/render/cancel", async (req, res, next) => {
+  app.post("/api/render/cancel", asyncHandler(async (req, res, next) => {
     const projectId = String(req.body?.projectId ?? renderState.activeProjectId ?? agentDashboard.active()?.projectId ?? "");
     try {
       if (projectId === renderState.activeProjectId) await stopProduce();
@@ -96,20 +115,21 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     } catch (err) {
       next(err);
     }
-  });
+  }));
 
-  app.post("/api/projects/:id/render", async (req, res) => {
+  app.post("/api/projects/:id/render", (req, res) => {
     if (isRendering()) return res.status(409).json({ error: "Render already in progress" });
     const meta = loadMetadata(req.params.id);
     if (!meta) return res.status(404).json({ error: "Not found" });
 
     meta.status = "generating";
+    delete meta.error;
     saveMetadata(meta);
-    res.json({ ok: true, status: "started" });
-
-    startProduce(meta.id, {
+    // Started before answering, so a failure reaches the client (and the error middleware) instead of crashing the server.
+    start(meta.id, {
       skipHeygen: !!req.body?.skipHeygen,
       shuffleBroll: !!req.body?.shuffleBroll,
     });
+    res.json({ ok: true, status: "started" });
   });
 }

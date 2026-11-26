@@ -56,7 +56,8 @@ const KEY = "adFactory.prefs.v1";
 const listeners = new Set<() => void>();
 let cache: Prefs = load();
 
-function load(): Prefs {
+/** The stored prefs, or null when storage can't be read (then the in-memory copy is all there is). */
+function readStored(): Prefs | null {
   try {
     const raw = localStorage.getItem(KEY);
     // Older single-key value from the previous dashboard.
@@ -66,19 +67,50 @@ function load(): Prefs {
     prefs.agentComposer = { ...DEFAULTS.agentComposer, ...(parsed.agentComposer ?? {}) };
     return prefs;
   } catch {
-    return { ...DEFAULTS };
+    return null;
   }
+}
+
+function load(): Prefs {
+  return readStored() ?? { ...DEFAULTS };
+}
+
+/** Keep the current object for every key whose value didn't change, so subscribers and effects don't fire for nothing. */
+function share(next: Prefs, prev: Prefs): Prefs {
+  const out = { ...next } as Record<string, unknown>;
+  for (const key of Object.keys(out)) {
+    const a = out[key], b = (prev as unknown as Record<string, unknown>)[key];
+    if (a !== b && typeof a === "object" && a !== null && JSON.stringify(a) === JSON.stringify(b)) out[key] = b;
+  }
+  return out as unknown as Prefs;
 }
 
 export function getPrefs(): Prefs {
   return cache;
 }
 
+/*
+ * Writes start from what is in storage now, not from this tab's cache, so two open tabs don't
+ * overwrite each other's keys (agentDrafts, agentScriptEdits…). Function patches see the fresh
+ * values too, so per-chat/per-job records merge instead of replacing the other tab's entries.
+ */
 export function setPrefs(patch: Partial<Prefs> | ((prev: Prefs) => Partial<Prefs>)): void {
-  const next = { ...cache, ...(typeof patch === "function" ? patch(cache) : patch) };
+  const base = readStored() ?? cache;
+  const next = share({ ...base, ...(typeof patch === "function" ? patch(base) : patch) }, cache);
   cache = next;
   try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* storage unavailable: keep in memory */ }
   listeners.forEach((l) => l());
+}
+
+// Another tab changed the prefs: refresh this tab's copy.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key !== null && e.key !== KEY) return;
+    const stored = readStored();
+    if (!stored) return;
+    cache = share(stored, cache);
+    listeners.forEach((l) => l());
+  });
 }
 
 function subscribe(listener: () => void) {

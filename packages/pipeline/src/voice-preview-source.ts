@@ -1,17 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { adDir, ensureDir, type ProjectMetadata } from "@ai-ads/core";
 import { resolveFfmpegBin } from "./ffmpeg-render.js";
+import { FFPROBE_TIMEOUT_MS, ffmpegTimeoutMs, runMedia } from "./media-exec.js";
 
-const run = promisify(execFile);
 
 /** Build a local source with narration and saved caption timings, without an avatar API. */
 export async function prepareVoicePreviewSource(meta: ProjectMetadata, audioPath: string): Promise<void> {
   const dir = ensureDir(adDir(meta.id));
-  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration",
-    "-of", "default=noprint_wrappers=1:nokey=1", audioPath]);
+  const { stdout } = await runMedia("ffprobe", ["-v", "error", "-show_entries", "format=duration",
+    "-of", "default=noprint_wrappers=1:nokey=1", audioPath], { timeoutMs: FFPROBE_TIMEOUT_MS });
   const duration = Number(stdout.trim());
   if (!Number.isFinite(duration) || duration <= 0) throw new Error("Invalid voice audio duration");
 
@@ -35,12 +33,12 @@ export async function prepareVoicePreviewSource(meta: ProjectMetadata, audioPath
   ].join(";");
   const filterPath = path.join(dir, "preview-source.filter.txt");
   fs.writeFileSync(filterPath, filters);
-  await run(resolveFfmpegBin(), ["-hide_banner", "-loglevel", "error", "-y", "-i", audioPath,
+  await runMedia(resolveFfmpegBin(), ["-hide_banner", "-loglevel", "error", "-y", "-i", audioPath,
     "-f", "lavfi", "-i", `color=c=0x0F172A:s=${width}x${height}:r=30:d=${duration}`,
     "-filter_complex_script", filterPath, "-map", "[v]", "-map", "[voice]",
     "-t", String(duration), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", path.join(dir, "main.mp4")],
-  { cwd: dir, maxBuffer: 32 * 1024 * 1024 });
+  { cwd: dir, maxBuffer: 32 * 1024 * 1024, timeoutMs: ffmpegTimeoutMs(duration * 1000) });
 
   const tokens = meta.scriptDe.split(/\s+/).filter(Boolean);
   const total = tokens.reduce((sum, word) => sum + word.length + 1, 0);
