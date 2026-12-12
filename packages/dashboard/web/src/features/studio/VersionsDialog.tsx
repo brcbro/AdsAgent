@@ -90,7 +90,7 @@ export function VersionsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           <div className="grid min-h-[360px] place-items-center overflow-hidden rounded-lg bg-stage">
             {previewId && <video key={previewId} src={versionVideoUrl(project.id, previewId)} controls playsInline className="max-h-[60vh] w-full" />}
           </div>
-          <ul className="max-h-[60vh] space-y-2 overflow-y-auto pr-1" aria-label="Versions">
+          <ul className="relative max-h-[60vh] space-y-2 overflow-y-auto pr-1" aria-label="Versions">
             {list.map((v, i) => (
               <VersionRow
                 key={v.id}

@@ -70,6 +70,15 @@ export type FfmpegCaptionStyle = {
   fontStyle?: string;
   mode: "phrase" | "word";
   uppercase?: boolean;
+  /**
+   * "premium" presets export with their own typeface, letter spacing, background box, phrase length and
+   * fades. Older (social) presets keep the export they always had.
+   */
+  look?: "social" | "premium";
+  background?: string;
+  letterSpacing?: string;
+  phraseWords?: number;
+  fadeMs?: number;
 };
 
 export type FfmpegRenderInput = {
@@ -95,7 +104,65 @@ export type FfmpegRenderInput = {
    */
   ctaEnabled?: boolean;
   outputSpeed?: number;
+  /** Image finishing: film grain (0 = off) and colour matching of the presenter to the B-roll. */
+  finish?: { grain: number; matchColor: boolean };
 };
+
+export type ColorStats = { y: number; u: number; v: number; sat: number };
+
+/** Average brightness, chroma and saturation of a stretch of video (sampled at 2 fps, downscaled). */
+export async function measureColor(file: string, startMs: number, durationMs: number): Promise<ColorStats | undefined> {
+  try {
+    const { stdout } = await runMedia(resolveFfmpegBin(), [
+      "-hide_banner", "-nostats", "-ss", (startMs / 1000).toFixed(3), "-t", (durationMs / 1000).toFixed(3), "-i", file,
+      "-vf", "fps=2,scale=160:-2,signalstats,metadata=print:file=-", "-an", "-f", "null", "-",
+    ], { maxBuffer: 16 * 1024 * 1024, timeoutMs: ffmpegTimeoutMs(durationMs) });
+    return parseSignalStats(stdout);
+  } catch {
+    return undefined; // Colour matching is a finish: a clip that cannot be read is left out.
+  }
+}
+
+export function parseSignalStats(text: string): ColorStats | undefined {
+  const avg = (key: string) => {
+    const values = [...text.matchAll(new RegExp(`lavfi\\.signalstats\\.${key}=([\\d.]+)`, "g"))].map((m) => Number(m[1]));
+    return values.length ? values.reduce((a, b) => a + b, 0) / values.length : undefined;
+  };
+  const [y, u, v, sat] = [avg("YAVG"), avg("UAVG"), avg("VAVG"), avg("SATAVG")];
+  return y === undefined || u === undefined || v === undefined || sat === undefined ? undefined : { y, u, v, sat };
+}
+
+export function averageStats(stats: Array<ColorStats | undefined>): ColorStats | undefined {
+  const ok = stats.filter((s): s is ColorStats => !!s);
+  if (!ok.length) return undefined;
+  const mean = (k: keyof ColorStats) => ok.reduce((a, s) => a + s[k], 0) / ok.length;
+  return { y: mean("y"), u: mean("u"), v: mean("v"), sat: mean("sat") };
+}
+
+/**
+ * Filters that move the presenter half-way towards the B-roll's brightness, saturation and tint, within
+ * small limits, so the cut between them does not jump. Empty when nothing needs changing.
+ */
+export function colorMatchFilter(avatar: ColorStats, broll: ColorStats, strength = 0.5): string {
+  const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+  const dy = clamp((broll.y - avatar.y) * strength, -20, 20);
+  const satRatio = avatar.sat > 1 ? clamp(1 + (broll.sat / avatar.sat - 1) * strength, 0.8, 1.25) : 1;
+  const du = Math.round(clamp((broll.u - avatar.u) * strength, -6, 6));
+  const dv = Math.round(clamp((broll.v - avatar.v) * strength, -6, 6));
+  const parts: string[] = [];
+  if (Math.abs(dy) >= 1 || Math.abs(satRatio - 1) >= 0.02) {
+    parts.push(`eq=brightness=${(dy / 255).toFixed(4)}:saturation=${satRatio.toFixed(3)}`);
+  }
+  const shift = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+  if (du || dv) parts.push(`lutyuv=u='clip(val${shift(du)},16,240)':v='clip(val${shift(dv)},16,240)'`);
+  return parts.join(",");
+}
+
+/** Temporal film grain over the whole picture (before captions, so text stays clean). */
+export function grainFilter(grain: number): string {
+  const g = Math.round(Math.max(0, Math.min(20, grain)));
+  return g ? `noise=alls=${g}:allf=t+u` : "";
+}
 
 function msToAss(ms: number): string {
   const h = Math.floor(ms / 3_600_000);
@@ -115,6 +182,9 @@ function hexToAssBgr(hex: string): string {
 }
 
 function assFontName(style: FfmpegCaptionStyle): string {
+  // Georgia ships with Windows and macOS; libass finds it by name.
+  if (style.look === "premium" && /georgia|times|serif/i.test(style.fontFamily.split(",")[0] ?? "")) return "Georgia";
+  if (style.look === "premium") return "Arial";
   if (/poppins/i.test(style.fontFamily)) {
     return style.fontStyle === "italic" ? "Arial Bold Italic" : "Arial Bold";
   }
@@ -126,17 +196,50 @@ function outlinePx(stroke: string): number {
   return m ? parseInt(m[1], 10) : 0;
 }
 
+/** CSS rgba()/#hex → ASS &HAABBGGRR (ASS alpha: 00 opaque, FF transparent). */
+export function cssColorToAss(css: string): string | undefined {
+  const rgba = css.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)/i);
+  const hex = css.match(/^#([0-9a-f]{6})$/i);
+  let r: number, g: number, b: number, a = 1;
+  if (rgba) [r, g, b, a] = [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), rgba[4] === undefined ? 1 : Number(rgba[4])];
+  else if (hex) [r, g, b] = [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16));
+  else return undefined;
+  const h = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0").toUpperCase();
+  return `&H${h(255 * (1 - Math.max(0, Math.min(1, a))))}${h(b)}${h(g)}${h(r)}`;
+}
+
+/** Letter spacing in ASS pixels from a CSS em value. */
+function assSpacing(style: FfmpegCaptionStyle): number {
+  const em = style.letterSpacing?.match(/^(-?[\d.]+)em$/);
+  return em ? Math.round(Number(em[1]) * style.fontSize * 10) / 10 : 0;
+}
+
+/** ASS shadow depth from a CSS text-shadow ("0 1px 6px …" → 1). */
+function assShadow(style: FfmpegCaptionStyle): number {
+  if (!style.shadow || style.shadow === "none") return 0;
+  const y = style.shadow.match(/^\s*-?\d+(?:px)?\s+(-?\d+)px/);
+  return y ? Math.max(1, Math.min(3, Math.abs(Number(y[1])))) : 1;
+}
+
 function escapeAss(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
 }
 
-function buildAss(words: WordTimestamp[], style: FfmpegCaptionStyle, height: number): string {
+export function buildAss(words: WordTimestamp[], style: FfmpegCaptionStyle, height: number): string {
+  const premium = style.look === "premium";
   const font = assFontName(style);
   const primary = hexToAssBgr(style.color);
-  const outline = outlinePx(style.stroke);
   const marginV = Math.round(height * (style.bottomPercent / 100));
   const bold = style.fontWeight >= 700 ? -1 : 0;
   const italic = style.fontStyle === "italic" ? -1 : 0;
+  // Premium: a translucent box (BorderStyle 3 draws the outline colour as a box, the outline width as padding).
+  const box = premium && style.background && style.background !== "none" ? cssColorToAss(style.background) : undefined;
+  const borderStyle = box ? 3 : 1;
+  const outline = box ? Math.round(style.fontSize * 0.32) : outlinePx(style.stroke);
+  const outlineColour = box ?? "&H00000000";
+  const shadow = premium ? (box ? 0 : assShadow(style)) : 2;
+  const spacing = premium ? assSpacing(style) : 0;
+  const fade = premium && style.fadeMs ? `{\\fad(${style.fadeMs},${style.fadeMs})}` : "";
 
   const header = `[Script Info]
 ScriptType: v4.00+
@@ -146,7 +249,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Pop,${font},${style.fontSize},${primary},&H000000FF,&H00000000,&H80000000,${bold},${italic},0,0,100,100,0,0,1,${outline},2,2,48,48,${marginV},1
+Style: Pop,${font},${style.fontSize},${primary},&H000000FF,${outlineColour},&H80000000,${bold},${italic},0,0,100,100,${spacing},0,${borderStyle},${outline},${shadow},2,48,48,${marginV},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -162,7 +265,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
       );
     }
   } else {
-    const chunk = 5;
+    const chunk = premium ? Math.max(2, Math.min(10, style.phraseWords ?? 5)) : 5;
     for (let i = 0; i < words.length; i += chunk) {
       const slice = words.slice(i, i + chunk);
       if (!slice.length) continue;
@@ -172,7 +275,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ? slice.map((w) => w.word).join(" ").toUpperCase()
         : slice.map((w) => w.word).join(" ");
       lines.push(
-        `Dialogue: 0,${msToAss(startMs)},${msToAss(endMs)},Pop,,0,0,0,,${escapeAss(text)}`,
+        `Dialogue: 0,${msToAss(startMs)},${msToAss(endMs)},Pop,,0,0,0,,${fade}${escapeAss(text)}`,
       );
     }
   }
@@ -206,6 +309,7 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
     workDir,
     ctaEnabled = process.argv.includes("--cta") && !process.argv.includes("--no-cta"),
     outputSpeed = 1,
+    finish,
   } = input;
 
   const skipCta = !ctaEnabled;
@@ -247,7 +351,18 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
   }
 
   const durSec = durationMs / 1000;
-  const fitAvatar = fitFrame(width, height, avatarZoom);
+  let avatarGrade = "";
+  if (finish?.matchColor && brollPaths.length && timeline.some((b) => b.kind !== "broll")) {
+    const sampled = timeline.filter((b) => b.kind === "broll" && b.clipPath).slice(0, 6);
+    const brollStats = averageStats(await Promise.all(sampled.map((b) => measureColor(b.clipPath!, b.clipInMs ?? 0, Math.min(2000, b.endMs - b.startMs)))));
+    const avatarStats = await measureColor(avatarPath, 0, Math.min(8000, durationMs));
+    if (brollStats && avatarStats) {
+      avatarGrade = colorMatchFilter(avatarStats, brollStats);
+      console.log(`[ffmpeg] Presenter colour matched to B-roll${avatarGrade ? `: ${avatarGrade}` : " (already close)"}`);
+    } else console.log("[ffmpeg] Colour match skipped: could not read the clips");
+  }
+  const fitAvatar = fitFrame(width, height, avatarZoom) + (avatarGrade ? `,${avatarGrade}` : "");
+  const grain = grainFilter(finish?.grain ?? 0);
   const fitBroll = fitFrame(width, height, 1);
 
   const segLabels: string[] = [];
@@ -276,7 +391,8 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
   filters.push(`${segLabels.join("")}concat=n=${segLabels.length}:v=1:a=0[vcat]`);
 
   const assEsc = `'${assPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "'\\''")}'`;
-  filters.push(`[vcat]ass=filename=${assEsc}[vsub]`);
+  if (grain) filters.push(`[vcat]${grain}[vgrain]`);
+  filters.push(`[${grain ? "vgrain" : "vcat"}]ass=filename=${assEsc}[vsub]`);
   if (!skipCta && ctaBluePath && ctaWhitePath) {
     filters.push(
       ...ctaButtonOverlayFilters(

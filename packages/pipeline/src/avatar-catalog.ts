@@ -7,6 +7,37 @@ export const AVATAR_CATALOG = path.join(REPO_ROOT, "data", "avatars.json");
 /** The account's own HeyGen avatars (digital twins, photo avatars, custom studio avatars). */
 export const PRIVATE_AVATAR_CATALOG = path.join(REPO_ROOT, "data", "avatars-private.json");
 
+/**
+ * The stock looks the team approved (Jonas' 3–5 picks). Empty or missing means every look can be chosen.
+ * The account's own avatars (digital twins, photo avatars) are never restricted by it.
+ */
+export const AVATAR_SHORTLIST = path.join(REPO_ROOT, "data", "avatar-shortlist.json");
+export type AvatarShortlist = { avatarIds: string[]; updatedAt?: string };
+
+export function readShortlist(): AvatarShortlist {
+  try {
+    const raw = JSON.parse(fs.readFileSync(AVATAR_SHORTLIST, "utf8")) as Partial<AvatarShortlist>;
+    return { avatarIds: Array.isArray(raw.avatarIds) ? raw.avatarIds.filter((id): id is string => typeof id === "string") : [], updatedAt: raw.updatedAt };
+  } catch { return { avatarIds: [] }; }
+}
+export function writeShortlist(avatarIds: string[]): AvatarShortlist {
+  const list = { avatarIds: [...new Set(avatarIds.map((id) => id.trim()).filter(Boolean))].slice(0, 50), updatedAt: new Date().toISOString() };
+  fs.mkdirSync(path.dirname(AVATAR_SHORTLIST), { recursive: true });
+  fs.writeFileSync(`${AVATAR_SHORTLIST}.tmp`, JSON.stringify(list, null, 2));
+  fs.renameSync(`${AVATAR_SHORTLIST}.tmp`, AVATAR_SHORTLIST);
+  return list;
+}
+/** Whether a look may be used: own avatars always, stock looks when there is no shortlist or they are on it. */
+export function avatarAllowed(avatarId: string, ownership: "public" | "private" | undefined, list = readShortlist()): boolean {
+  if (ownership === "private" || !list.avatarIds.length || list.avatarIds.includes(avatarId)) return true;
+  // Older projects may not record the ownership: an avatar in the account's own catalog is still its own.
+  return cachedPrivateAvatars().some((a) => a.avatar_id === avatarId);
+}
+/** Cached stock looks that HeyGen renders with Avatar V: the candidates for the shortlist. */
+export function avatarVCandidates(): HeyGenAvatar[] {
+  return cachedPublicAvatars().filter((a) => a.supported_api_engines?.includes("avatar_v"));
+}
+
 const ready = (a: HeyGenAvatar) => !a.status || ["completed", "ready"].includes(a.status);
 
 function readCatalog(file: string): HeyGenAvatar[] {

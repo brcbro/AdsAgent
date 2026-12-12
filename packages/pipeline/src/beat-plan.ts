@@ -2,11 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { Beat, Segment, adDir } from "@ai-ads/core";
 import { pickBrollSequence } from "./broll.js";
-import { assignSemanticBroll } from "./broll-match.js";
+import { assignSemanticBroll, type BrollStrategy } from "./broll-match.js";
 
 export type BeatPlanOptions = {
   fullAvatar?: boolean;
   brollCutMs?: number;
+  /** Shortest B-roll shot in ms: shorter ones are merged into a neighbouring shot. */
+  minClipMs?: number;
+  /** Cut settings recorded in beats.json (see readSavedBeats in produce.ts). */
+  cut?: object;
   fastCuts?: boolean;
   /** Match B-roll to the script's words instead of cycling clips in order. */
   semantic?: boolean;
@@ -15,6 +19,15 @@ export type BeatPlanOptions = {
   excluded?: string[];
   /** Recorded with the cuts (see readSavedBeats in produce.ts). */
   hookDe?: string;
+  /** "B-roll + voiceover": no presenter at all, B-roll from the first frame. */
+  noPresenter?: boolean;
+  /** The project's creative strategy, for semantic matching. */
+  strategy?: BrollStrategy;
+  /**
+   * Seed for clip choice and clip start points (default: the ad id). Hook variants pass the original
+   * project's id, so the same body gets the same B-roll in every variant.
+   */
+  seed?: string;
 };
 
 /** Keep rounding remainders from becoming a one-frame flash at the end of a video. */
@@ -22,6 +35,24 @@ export function mergeTinyFinalBeat(beats: Beat[], minMs = 400): Beat[] {
   const last = beats.at(-1);
   if (beats.length < 2 || !last || last.endMs - last.startMs >= minMs) return beats;
   return [...beats.slice(0, -2), { ...beats[beats.length - 2], endMs: last.endMs }];
+}
+
+/**
+ * No B-roll shot shorter than `minMs`: a short one is folded into the B-roll shot before it, or, right after the
+ * presenter, into the B-roll shot after it. The total length never changes.
+ */
+export function enforceMinBroll(beats: Beat[], minMs: number | undefined): Beat[] {
+  if (!minMs) return beats;
+  const out = beats.map((b) => ({ ...b }));
+  for (let i = 0; i < out.length; i++) {
+    const b = out[i];
+    if (b.kind !== "broll" || b.endMs - b.startMs >= minMs) continue;
+    const prev = out[i - 1];
+    const next = out[i + 1];
+    if (prev?.kind === "broll") { prev.endMs = b.endMs; out.splice(i, 1); i -= 2; continue; }
+    if (next?.kind === "broll") { next.startMs = b.startMs; out.splice(i, 1); i -= 1; continue; }
+  }
+  return out;
 }
 
 function finalizeBeats(
@@ -34,14 +65,18 @@ function finalizeBeats(
   opts: BeatPlanOptions = {},
 ): Beat[] {
   const dur = seg.durationMs ?? seg.estimatedMs ?? 30000;
-  const stableBeats = mergeTinyFinalBeat(beats);
+  // A zero-length beat would become a zero-length ffmpeg segment and break the concat.
+  const stableBeats = mergeTinyFinalBeat(enforceMinBroll(beats.filter((b) => b.endMs > b.startMs), opts.minClipMs));
   const out = semantic
-    ? assignSemanticBroll(stableBeats, seg.words, seg.scriptDe, adId, dur, { pinned: opts.pinned, excluded: opts.excluded })
+    ? assignSemanticBroll(stableBeats, seg.words, seg.scriptDe, adId, dur, {
+      pinned: opts.pinned, excluded: opts.excluded, strategy: opts.strategy, log: (msg) => console.log(`[${adId}] ${msg}`),
+      seed: opts.seed,
+    })
     : stableBeats;
   fs.writeFileSync(
     path.join(adDir(adId), "beats.json"),
     // The script and hook are kept so a later captions-only render knows whether these cuts still fit.
-    JSON.stringify({ introMs, scriptDe: seg.scriptDe, hookDe: opts.hookDe ?? "", beats: out, brollClips }, null, 2),
+    JSON.stringify({ introMs, scriptDe: seg.scriptDe, hookDe: opts.hookDe ?? "", cut: opts.cut ?? {}, beats: out, brollClips }, null, 2),
   );
   if (semantic) {
     const matched = out.filter((b) => b.kind === "broll" && b.query).length;
@@ -53,14 +88,15 @@ function finalizeBeats(
 export function planBeatsForAd(seg: Segment, introMs: number, adId: string, opts: BeatPlanOptions = {}): Beat[] {
   const semantic = opts.semantic === true;
   const dur = seg.durationMs ?? seg.estimatedMs ?? 30000;
+  if (opts.noPresenter) introMs = 0;
   const intro = Math.min(introMs, dur);
-  if (opts.fullAvatar || intro >= dur - 500) {
+  if (!opts.noPresenter && (opts.fullAvatar || intro >= dur - 500)) {
     const beats: Beat[] = [{ startMs: 0, endMs: dur, kind: "talking_head" }];
     return finalizeBeats(beats, seg, adId, dur, [], semantic, opts);
   }
 
-  if (opts.fastCuts) {
-    const brollMs = opts.brollCutMs ?? 1000;
+  if (opts.fastCuts && !opts.noPresenter) {
+    const brollMs = Math.max(opts.brollCutMs ?? 1000, opts.minClipMs ?? 0);
     const avatarMs = 2400;
     const clips = pickBrollSequence(adId, 40, opts.excluded);
     const beats: Beat[] = [{ startMs: 0, endMs: Math.min(intro, dur), kind: "talking_head" }];
@@ -92,7 +128,7 @@ export function planBeatsForAd(seg: Segment, introMs: number, adId: string, opts
   }
 
   const beats: Beat[] = [{ startMs: 0, endMs: intro, kind: "talking_head" }];
-  const cutMs = opts.brollCutMs ?? 1800;
+  const cutMs = Math.max(opts.brollCutMs ?? 1800, opts.minClipMs ?? 0);
   const brollCount = Math.ceil((dur - introMs) / cutMs);
   const clips = pickBrollSequence(adId, Math.max(brollCount, 1), opts.excluded);
 

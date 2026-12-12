@@ -38,13 +38,15 @@ export function TopBar() {
           <NavLink
             key={to}
             to={to}
+            aria-label={label}
+            title={label}
             className={({ isActive }) => cn(
-              "relative inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-sm font-medium transition-all duration-150 sm:px-3",
+              "relative inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-sm font-medium transition-all duration-150 md:px-3",
               isActive ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg",
             )}
           >
             <Icon className="size-4" aria-hidden />
-            <span className="hidden sm:inline">{label}</span>
+            <span className="hidden md:inline">{label}</span>
             {to === "/agent" && activeJobs > 0 && (
               <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold text-accent-fg" aria-label={`${activeJobs} active jobs`}>
                 {activeJobs}

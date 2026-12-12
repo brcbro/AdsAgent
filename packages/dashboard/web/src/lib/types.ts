@@ -25,6 +25,22 @@ export interface CaptionConfig {
   background?: string;
 }
 
+/** "avatar_broll": presenter for the hook, then B-roll. "broll_voiceover": B-roll the whole way with a voiceover. */
+export type VideoFormat = "avatar_broll" | "broll_voiceover";
+export type StrategyTone = "energetic" | "professional" | "premium" | "warm";
+
+/** The idea behind the video; steers B-roll and suggests captions and music (core/src/metadata.ts). */
+export interface CreativeStrategy {
+  concept: string;
+  client?: string;
+  audience?: string;
+  tone?: StrategyTone;
+  /** Library categories to draw B-roll from; empty = all. */
+  brollCategories?: string[];
+}
+
+export const MAX_HOOKS = 5;
+
 export interface AvatarConfig {
   heygenAvatarId: string;
   name?: string;
@@ -35,7 +51,22 @@ export interface AvatarConfig {
   /** HeyGen voice that speaks the script. */
   voiceId?: string;
   voiceName?: string;
+  /** HeyGen engine; unset follows HEYGEN_ENGINE ("auto"). */
+  engine?: HeyGenEnginePreference;
+  /** Avatar V blinking; unset follows HEYGEN_MORE_BLINKING. */
+  moreBlinking?: boolean;
+  /** Motion preset id or "none"; unset follows HEYGEN_MOTION_PRESET. */
+  motionPreset?: string;
+  /** "heygen": HeyGen speaks the script. "elevenlabs": ElevenLabs speaks it and HeyGen lip-syncs. */
+  voiceSource?: "heygen" | "elevenlabs";
+  elevenLabsVoiceId?: string;
 }
+
+export type HeyGenEnginePreference = "auto" | "avatar_v" | "heygen-avatar-6" | "avatar_iv" | "avatar_iii";
+export interface MotionPreset { id: string; label: string; prompt: string; expressiveness: "default" | "less" }
+export interface FinishConfig { grain?: number; matchColor?: boolean }
+export interface ApprovalConfig { state: "approved" | "changes_requested"; by: string; comment?: string; at: string; renderAt: string }
+export interface AvatarShortlist { avatarIds: string[]; updatedAt?: string }
 
 export interface Project {
   id: string;
@@ -46,11 +77,29 @@ export interface Project {
   avatarUntil?: "hook" | "custom";
   /** The hook as split in the editor; the renderer hands over to B-roll after its last word. "" = use the first sentence. */
   hookDe?: string;
+  /** Alternative hooks for the same body; "Create hook variants" makes one video per hook. */
+  hookVariants?: string[];
+  /** On a hook variant: the project it was made from and its label ("Hook B"). */
+  variantOf?: string;
+  variantLabel?: string;
+  /** Unset = "avatar_broll". */
+  videoFormat?: VideoFormat;
+  creativeStrategy?: CreativeStrategy;
   avatarZoom: number;
   aspectRatio?: AspectRatio;
   outputSpeed?: number;
   fullAvatar?: boolean;
   brollCutMs?: number;
+  /** Shortest B-roll shot (ms); unset follows BROLL_MIN_CLIP_MS. */
+  brollMinClipMs?: number;
+  finish?: FinishConfig;
+  /** Release check; counts only while approval.renderAt === renderedAt (the server sends `approved`). */
+  approval?: ApprovalConfig;
+  renderedAt?: string;
+  approved?: boolean;
+  /** Export file name without .mp4 (e.g. Concept1_H2), from the server. */
+  exportName?: string;
+  conceptName?: string;
   fastCuts?: boolean;
   brollPinned?: string[];
   brollExcluded?: string[];
@@ -70,7 +119,8 @@ export interface Project {
 /** Fields the editor may change; everything else is owned by the server and pipeline. */
 export const EDITABLE_FIELDS = [
   "title", "scriptDe", "hookDe", "introMs", "avatarUntil", "aspectRatio", "outputSpeed", "fullAvatar",
-  "brollCutMs", "avatar", "music", "captions", "brollPinned", "brollExcluded",
+  "brollCutMs", "avatar", "music", "captions", "brollPinned", "brollExcluded", "hookVariants", "videoFormat", "creativeStrategy",
+  "brollMinClipMs", "finish", "conceptName", "avatarZoom",
 ] as const;
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
 export type ProjectDraft = Pick<Project, EditableField>;
@@ -82,7 +132,7 @@ export interface RenderVersion {
   file: string;
   sizeBytes: number;
   settings: Partial<Pick<Project, "title" | "scriptDe" | "hookDe" | "aspectRatio" | "outputSpeed" | "introMs" | "avatarUntil" | "fullAvatar"
-    | "brollCutMs" | "avatar" | "music" | "captions" | "brollPinned" | "brollExcluded">>;
+    | "brollCutMs" | "avatar" | "music" | "captions" | "brollPinned" | "brollExcluded" | "videoFormat" | "creativeStrategy" | "hookVariants">>;
 }
 
 export interface CaptionPreset {
@@ -102,12 +152,27 @@ export interface CaptionPreset {
   popIn?: boolean;
   mode: "phrase" | "word";
   phraseWords?: number;
+  /** "premium": calm, elegant styles for high-end brands. */
+  look?: "social" | "premium";
+  fadeMs?: number;
 }
+
+export type MusicMood = "energetic" | "corporate" | "premium" | "warm" | "wellness";
+export const MUSIC_MOODS: Array<{ id: MusicMood; label: string; description: string }> = [
+  { id: "energetic", label: "Energetic", description: "Punchy social / TikTok beds" },
+  { id: "corporate", label: "Corporate", description: "Calm, modern business and finance" },
+  { id: "premium", label: "Premium", description: "Cinematic, high-end and luxury" },
+  { id: "warm", label: "Warm", description: "Family, everyday life, friendly" },
+  { id: "wellness", label: "Wellness", description: "Soft and calm: health, care, wellbeing" },
+];
 
 export interface MusicTrack {
   file: string;
   title: string;
   artist: string;
+  mood?: MusicMood;
+  /** Added by the user. */
+  custom?: boolean;
   youtubeUrl?: string;
   available: boolean;
   previewUrl: string;
@@ -169,6 +234,8 @@ export interface StudioConfig {
 export interface RenderStatus {
   rendering: boolean;
   projectId?: string | null;
+  /** Every project of a multi-video run (hook variants), in render order. */
+  projectIds?: string[];
   source?: "editor" | "agent" | null;
   startedAt?: string | null;
   lastLine?: string | null;
@@ -183,6 +250,7 @@ export interface HeyGenAvatar {
   ownership?: "public" | "private";
   avatar_type?: string;
   default_voice_id?: string;
+  supported_api_engines?: string[];
 }
 
 export interface HeyGenVoice {

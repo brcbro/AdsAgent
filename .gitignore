@@ -31,3 +31,6 @@ data/learning.jsonl
 *.pptx
 # Your own HeyGen avatars; account-specific, re-read from HeyGen on demand
 data/avatars-private.json
+# Digital twin progress (footage paths, consent links) and the generated Avatar V candidate list
+data/twins/
+data/avatar-v-candidates.csv

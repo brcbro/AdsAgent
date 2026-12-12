@@ -12,7 +12,8 @@ import { Badge, Chip, EmptyState, KeyValue, SearchInput, Select, Skeleton } from
 import { Tip } from "@/components/ui/tooltip";
 
 /** The agent's categories; the Library may add folders, which show up through the catalog. */
-export const BROLL_CATEGORIES = ["Trading", "Lifestyle", "Deep Work", "Community"];
+/** Same as BROLL_CATEGORIES in packages/pipeline/src/broll-match.ts. */
+export const BROLL_CATEGORIES = ["Trading", "Lifestyle", "Deep Work", "Community", "Business", "Office", "Family", "Daily Life", "Health"];
 const NEEDS_REVIEW = "@review";
 
 /** Categories offered for confirming or correcting a clip: the fixed four plus anything already in the catalog. */

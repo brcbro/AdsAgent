@@ -10,14 +10,15 @@ import { Chip, Hint, RangeField, Section, Skeleton } from "@/components/ui/primi
 import { useStudio } from "../studio-context";
 import { CaptionSample } from "../captionStyle";
 
-type Filter = "all" | "word" | "phrase" | "favorites";
+type Filter = "all" | "premium" | "word" | "phrase" | "favorites";
 
 export function CaptionsPanel() {
   const { project, draft, setAdjustingCaptions } = useStudio();
   const presetsQuery = usePresets();
   const presets = presetsQuery.data ?? [];
   const [prefs, setPrefs] = usePrefs();
-  const [filter, setFilter] = useState<Filter>("all");
+  const tone = draft.draft!.creativeStrategy?.tone;
+  const [filter, setFilter] = useState<Filter>(tone === "premium" || tone === "professional" ? "premium" : "all");
   const c = draft.draft!.captions ?? {};
   const preset = presets.find((p) => p.id === (c.presetId ?? "meta-clean")) ?? presets[0];
   const fontSize = c.fontSize ?? preset?.fontSize ?? 32;
@@ -25,7 +26,8 @@ export function CaptionsPanel() {
   const sample = splitSentences(draft.draft!.scriptDe ?? "")[0]?.split(/\s+/).slice(0, 5).join(" ");
 
   const visible = presets.filter((p) =>
-    filter === "all" ? true : filter === "favorites" ? prefs.favoritePresets.includes(p.id) : p.mode === filter);
+    filter === "all" ? true : filter === "favorites" ? prefs.favoritePresets.includes(p.id)
+      : filter === "premium" ? p.look === "premium" : p.mode === filter && p.look !== "premium");
 
   const choose = (p: CaptionPreset) => draft.updateCaptions({ presetId: p.id, fontSize: p.fontSize, bottomPercent: p.bottomPercent });
   const toggleFavorite = (id: string) =>
@@ -65,8 +67,9 @@ export function CaptionsPanel() {
       >
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter presets">
           <Chip active={filter === "all"} onClick={() => setFilter("all")} count={presets.length}>All</Chip>
-          <Chip active={filter === "word"} onClick={() => setFilter("word")} count={presets.filter((p) => p.mode === "word").length}>Word by word</Chip>
-          <Chip active={filter === "phrase"} onClick={() => setFilter("phrase")} count={presets.filter((p) => p.mode === "phrase").length}>Phrase</Chip>
+          <Chip active={filter === "premium"} onClick={() => setFilter("premium")} count={presets.filter((p) => p.look === "premium").length}>Premium</Chip>
+          <Chip active={filter === "word"} onClick={() => setFilter("word")} count={presets.filter((p) => p.mode === "word" && p.look !== "premium").length}>Word by word</Chip>
+          <Chip active={filter === "phrase"} onClick={() => setFilter("phrase")} count={presets.filter((p) => p.mode === "phrase" && p.look !== "premium").length}>Phrase</Chip>
           <Chip active={filter === "favorites"} onClick={() => setFilter("favorites")} count={prefs.favoritePresets.length}>Favorites</Chip>
         </div>
         <div role="radiogroup" aria-label="Caption style" className="grid grid-cols-2 gap-2">
@@ -85,7 +88,7 @@ export function CaptionsPanel() {
                   </div>
                   <div className="px-2.5 py-2 pr-8">
                     <div className="truncate text-sm font-medium text-fg">{p.name}</div>
-                    <div className="text-xs text-fg-muted">{p.mode === "word" ? "Word by word" : "Phrase"}{prefs.defaultPresetId === p.id ? " · default" : ""}</div>
+                    <div className="text-xs text-fg-muted">{p.look === "premium" ? "Premium · " : ""}{p.mode === "word" ? "Word by word" : "Phrase"}{prefs.defaultPresetId === p.id ? " · default" : ""}</div>
                   </div>
                 </button>
                 <button

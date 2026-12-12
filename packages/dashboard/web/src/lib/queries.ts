@@ -29,6 +29,8 @@ export const keys = {
   config: ["studio-config"] as const,
   avatars: (p: object) => ["avatars", p] as const,
   versions: (id: string) => ["versions", id] as const,
+  shortlist: ["avatar-shortlist"] as const,
+  motionPresets: ["motion-presets"] as const,
   agent: ["agent-state"] as const,
   agentSession: (id: string) => ["agent-session", id] as const,
   agentArchived: ["agent-archived"] as const,
@@ -78,7 +80,10 @@ export const useBrollIngest = (enabled = true) => useQuery({
 });
 export const useStudioConfig = () => useQuery({ queryKey: keys.config, queryFn: api.studioConfig, ...STATIC });
 
-export function useAvatars(params: { page: number; q?: string; portrait?: boolean; gender?: string; ownership?: "public" | "private" }, enabled = true) {
+export const useShortlist = () => useQuery({ queryKey: keys.shortlist, queryFn: api.shortlist, staleTime: 10_000 });
+export const useMotionPresets = () => useQuery({ queryKey: keys.motionPresets, queryFn: api.motionPresets, ...STATIC });
+
+export function useAvatars(params: { page: number; q?: string; portrait?: boolean; gender?: string; ownership?: "public" | "private"; all?: boolean; avatarV?: boolean }, enabled = true) {
   return useQuery({
     queryKey: keys.avatars(params),
     queryFn: () => api.avatars(params),

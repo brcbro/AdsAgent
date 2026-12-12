@@ -8,20 +8,30 @@ import type { Project } from "@/lib/types";
 import { useConfirm } from "@/components/ui/dialog";
 import type { DraftApi } from "./useProjectDraft";
 
-export type RenderAction = "avatar" | "apply";
+export type RenderAction = "avatar" | "variants" | "apply";
+type ActionCopy = { label: string; short: string; description: string };
 
-export const ACTION_COPY: Record<RenderAction, { label: string; short: string; description: string }> = {
-  avatar: {
-    label: "Create avatar video",
-    short: "Avatar video",
-    description: "HeyGen presenter speaks the script in its own voice (ElevenLabs V4); B-roll follows the hook. Usually 2–5 min.",
-  },
-  apply: {
-    label: "Apply edits",
-    short: "Apply edits",
-    description: "Re-render captions, music and B-roll using the saved voice and footage. No API credits.",
-  },
-};
+/** The hooks a draft renders with "Create hook variants": its own hook plus the non-empty alternatives. */
+export function hookCount(d: Pick<Project, "hookVariants"> | null | undefined): number {
+  return 1 + (d?.hookVariants ?? []).filter((h) => h.trim()).length;
+}
+
+/** Button copy for the project's format; "variants" names how many videos it makes. */
+export function actionCopy(action: RenderAction, voiceover: boolean, hooks = 1): ActionCopy {
+  if (action === "apply") {
+    return { label: "Apply edits", short: "Apply edits", description: "Re-render captions, music and B-roll using the saved voice and footage. No API credits." };
+  }
+  if (action === "variants") {
+    return {
+      label: `Create ${hooks} hook variants`,
+      short: "Hook variants",
+      description: `One video per hook — same body, different hook — rendered one after another (${hooks} × ${voiceover ? "ElevenLabs voiceover" : "HeyGen avatar video"}).`,
+    };
+  }
+  return voiceover
+    ? { label: "Create voiceover video", short: "Voiceover video", description: "ElevenLabs voice reads the script over B-roll the whole way; no presenter. Usually 1–2 min." }
+    : { label: "Create avatar video", short: "Avatar video", description: "HeyGen presenter speaks the script in its own voice (ElevenLabs V4); B-roll follows the hook. Usually 2–5 min." };
+}
 
 /*
  * The two render paths, why each is unavailable, which one is the sensible default, and the
@@ -41,28 +51,61 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
   const otherRender = !!renderStatus?.rendering && renderStatus.projectId !== project?.id;
   const hasScript = !!d?.scriptDe?.trim();
   const hasAvatar = !!d?.avatar?.heygenAvatarId;
+  const voiceover = d?.videoFormat === "broll_voiceover";
+  const hooks = hookCount(d);
+  // hasSourceClip was computed for the saved format; after switching format the saved source may not fit.
+  const sourceFitsFormat = !!project?.hasSourceClip && (project.videoFormat ?? "avatar_broll") === (d?.videoFormat ?? "avatar_broll");
 
+  const create = !project ? "Select a project"
+    : draft.busy ? "This project is rendering"
+    : otherRender ? "Another video is rendering — wait for it to finish"
+    : !voiceover && !hasAvatar ? "Choose a HeyGen avatar first"
+    : !hasScript ? "Write a German script first"
+    : !d?.fullAvatar && !broll.length ? "Add B-roll clips to the library first"
+    : voiceover && services && !services.voice ? "ElevenLabs isn't configured — see Settings"
+    : !voiceover && services && !services.avatar ? "HeyGen isn't configured — see Settings"
+    : null;
   const reasons: Record<RenderAction, string | null> = {
-    avatar: !project ? "Select a project"
-      : draft.busy ? "This project is rendering"
-      : otherRender ? "Another video is rendering — wait for it to finish"
-      : !hasAvatar ? "Choose a HeyGen avatar first"
-      : !hasScript ? "Write a German script first"
-      : !d?.fullAvatar && !broll.length ? "Add B-roll clips to the library first"
-      : services && !services.avatar ? "HeyGen isn't configured — see Settings"
-      : null,
+    avatar: create,
+    variants: create ?? (project?.variantOf ? "This is a hook variant — add hooks on the original project"
+      : hooks < 2 ? "Add a second hook first (Script tab → Hooks)"
+      : null),
     apply: !project ? "Select a project"
       : draft.busy ? "This project is rendering"
       : otherRender ? "Another video is rendering — wait for it to finish"
-      : !project.hasSourceClip ? "Create an avatar video first — Apply edits reuses its voice and footage"
+      : !project.hasSourceClip ? `Create the ${voiceover ? "voiceover" : "avatar"} video first — Apply edits reuses its voice and footage`
+      : !sourceFitsFormat && !voiceover ? "The saved source has no presenter — create an avatar video first"
       : null,
   };
 
-  const primary: RenderAction = project?.hasSourceClip ? "apply" : "avatar";
+  const primary: RenderAction = project?.hasSourceClip && !reasons.apply ? "apply" : "avatar";
+  const copy = (action: RenderAction) => actionCopy(action, voiceover, hooks);
 
   async function confirmSpend(action: RenderAction): Promise<boolean> {
     const prefs = getPrefs();
-    if (action === "apply" || !prefs.confirmSpend) return true;
+    if (action === "apply") return true;
+    // Several paid renders at once are always confirmed, whatever the preference.
+    if (action === "variants") {
+      return confirm({
+        title: `Create ${hooks} hook variants?`,
+        confirmLabel: `Create ${hooks} videos`,
+        description: (
+          <>This makes <strong className="font-semibold text-fg">{hooks} videos</strong> — one per hook, same body — and renders them one after another.{" "}
+            {voiceover
+              ? <><strong className="font-semibold text-fg">This uses ElevenLabs credits for {hooks} voiceovers.</strong> Usually 1–2 minutes each.</>
+              : <><strong className="font-semibold text-fg">This uses paid HeyGen credits for {hooks} avatar videos.</strong> Usually 2–5 minutes each.</>}
+            {" "}The variants appear in the project list as "{d?.title} · Hook B" and so on.</>
+        ),
+      });
+    }
+    if (!prefs.confirmSpend) return true;
+    if (voiceover) {
+      return confirm({
+        title: "Create voiceover video?",
+        confirmLabel: "Create voiceover video",
+        description: <>ElevenLabs reads your script over B-roll; there is no presenter. <strong className="font-semibold text-fg">This uses ElevenLabs credits</strong> unless the same script was voiced before. Usually 1–2 minutes.</>,
+      });
+    }
     return confirm({
       title: "Create avatar video?",
       confirmLabel: "Create avatar video",
@@ -89,16 +132,20 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
   async function start(action: RenderAction, meta: Project) {
     if (!project) return;
     try {
-      await (action === "avatar" ? api.sendAvatar(project.id, meta) : api.applyEdits(project.id, meta));
+      await (action === "avatar" ? api.sendAvatar(project.id, meta)
+        : action === "variants" ? api.createVariants(project.id, meta)
+        : api.applyEdits(project.id, meta));
       draft.markSubmitted();
-      client.setQueryData<Project>(keys.project(project.id), (p) => (p ? { ...p, ...draft.draft, status: action === "avatar" ? "generating" : "rendering" } : p));
-      toast.success(action === "avatar" ? "Avatar video started" : "Applying edits", {
-        description: action === "avatar" ? "Usually takes 2–5 minutes. You can keep working on other projects." : "Reusing the saved voice and footage.",
+      client.setQueryData<Project>(keys.project(project.id), (p) => (p ? { ...p, ...draft.draft, status: action === "apply" ? "rendering" : "generating" } : p));
+      toast.success(action === "apply" ? "Applying edits" : action === "variants" ? `${hooks} hook variants started` : `${copy("avatar").short} started`, {
+        description: action === "apply" ? "Reusing the saved voice and footage."
+          : action === "variants" ? "They render one after another and appear in the project list."
+          : `Usually takes ${voiceover ? "1–2" : "2–5"} minutes. You can keep working on other projects.`,
       });
       void client.invalidateQueries({ queryKey: keys.renderStatus });
       void client.invalidateQueries({ queryKey: keys.projects });
     } catch (err) {
-      toast.error(`Couldn't start: ${ACTION_COPY[action].short.toLowerCase()}`, { description: errorMessage(err) });
+      toast.error(`Couldn't start: ${copy(action).short.toLowerCase()}`, { description: errorMessage(err) });
     } finally {
       setRunning(null);
     }
@@ -129,7 +176,7 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
     }
   }
 
-  return { reasons, primary, run, stop, running };
+  return { reasons, primary, run, stop, running, copy };
 }
 
 export type RenderActions = ReturnType<typeof useRenderActions>;

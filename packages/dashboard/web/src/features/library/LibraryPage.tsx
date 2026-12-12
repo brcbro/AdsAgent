@@ -29,7 +29,7 @@ export default function LibraryPage() {
   const counts: Record<string, number | undefined> = { broll: broll?.length, music: music?.filter((t) => t.available).length };
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="relative h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
         <header className="mb-6">
           <h1 className="text-2xl font-semibold tracking-tight text-fg">Library</h1>

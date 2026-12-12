@@ -25,7 +25,7 @@ export default function SettingsPage() {
   const [refreshing, setRefreshing] = useState(false);
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div className="relative h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 sm:px-6">
         <header>
           <h1 className="text-2xl font-semibold tracking-tight text-fg">Settings</h1>

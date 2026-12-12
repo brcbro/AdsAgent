@@ -69,7 +69,7 @@ export function VoiceList({ value, onChange, suggestedVoiceId, gender, className
         options={[{ value: "private", label: "My voices" }, { value: "public", label: "HeyGen voices" }]}
       />
       <SearchInput value={search} onChange={setSearch} placeholder={source === "private" ? "Search your voices" : "Search German voices"} />
-      <div role="radiogroup" aria-label="HeyGen voices" className={cn("min-h-0 flex-1 overflow-y-auto rounded-md border border-line", compact ? "max-h-60" : "max-h-[52vh]")}>
+      <div role="radiogroup" aria-label="HeyGen voices" className={cn("relative min-h-0 flex-1 overflow-y-auto rounded-md border border-line", compact ? "max-h-60" : "max-h-[52vh]")}>
         {voices.isPending ? (
           <div className="space-y-1 p-1.5">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-10 rounded-md" />)}</div>
         ) : voices.isError ? (

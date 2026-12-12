@@ -59,6 +59,8 @@ export const renderState = {
   lastRenderError: null as string | null,
   activeChild: null as ReturnType<typeof spawn> | null,
   activeProjectId: null as string | null,
+  /** Every project the active child renders, in order (several for hook variants). */
+  activeProjectIds: [] as string[],
   /** When the active child started, and its most recent log line — shown as live progress in the editor. */
   startedAt: null as string | null,
   lastLine: null as string | null,
@@ -69,6 +71,7 @@ function clearRenderState(): void {
   renderState.rendering = false;
   renderState.activeChild = null;
   renderState.activeProjectId = null;
+  renderState.activeProjectIds = [];
   renderState.startedAt = null;
   renderState.lastLine = null;
 }
@@ -79,8 +82,21 @@ function lastLogLine(chunk: string): string | null {
   return lines.length ? lines[lines.length - 1].slice(0, 200) : null;
 }
 
-export function startProduce(projectId: string, opts?: { skipHeygen?: boolean; shuffleBroll?: boolean }): void {
-  const args = [projectId,
+/** The "[id]" a pipeline log line starts with, when it is one of `ids`. */
+export function logProjectId(chunk: string, ids: string[]): string | null {
+  let found: string | null = null;
+  for (const m of chunk.matchAll(/^\[([A-Za-z0-9_-]+)\]/gm)) if (ids.includes(m[1])) found = m[1];
+  return found;
+}
+
+/**
+ * Starts one pipeline child for one project, or for several (hook variants) rendered one after another in
+ * that same child, so the manual-render lock holds for the whole run and no agent job slips in between.
+ */
+export function startProduce(projectIds: string | string[], opts?: { skipHeygen?: boolean; shuffleBroll?: boolean }): void {
+  const ids = Array.isArray(projectIds) ? projectIds : [projectIds];
+  const projectId = ids[0];
+  const args = [...ids,
     // Avatar videos are voiced by the HeyGen voice chosen with the presenter.
     "--heygen-voice", "--renderer=ffmpeg", "--semantic-broll"];
   if (opts?.skipHeygen) args.push("--skip-heygen");
@@ -94,6 +110,7 @@ export function startProduce(projectId: string, opts?: { skipHeygen?: boolean; s
   renderState.rendering = true;
   renderState.lastRenderError = null;
   renderState.activeProjectId = projectId;
+  renderState.activeProjectIds = ids;
   renderState.startedAt = new Date().toISOString();
   renderState.lastLine = null;
   let child: ChildProcess;
@@ -108,17 +125,24 @@ export function startProduce(projectId: string, opts?: { skipHeygen?: boolean; s
   renderState.activeChild = child;
   const finish = (code: number | null) => {
     if (renderState.activeChild !== child || stoppingRender) return;
+    const error = renderState.lastRenderError;
     clearRenderState();
-    const meta = loadMetadata(projectId);
-    if (meta && code !== 0 && meta.status !== "done") {
-      meta.status = "error";
-      meta.error = renderState.lastRenderError ?? `Render exited with code ${code}`;
-      saveMetadata(meta);
+    if (code === 0) return;
+    // The CLI marks a failed project itself and goes on; a crash or kill leaves the rest mid-render.
+    for (const id of ids) {
+      const meta = loadMetadata(id);
+      if (meta && (meta.status === "generating" || meta.status === "rendering")) {
+        meta.status = "error";
+        meta.error = error ?? `Render exited with code ${code}`;
+        saveMetadata(meta);
+      }
     }
   };
   child.on("close", finish);
   child.on("error", err => { renderState.lastRenderError = err.message; finish(1); });
   child.stdout?.on("data", (d) => {
+    const current = ids.length > 1 ? logProjectId(String(d), ids) : null;
+    if (current) renderState.activeProjectId = current;
     const line = lastLogLine(String(d));
     if (line) renderState.lastLine = line;
   });
@@ -130,10 +154,11 @@ export function startProduce(projectId: string, opts?: { skipHeygen?: boolean; s
 
 export async function stopProduce(): Promise<void> {
   if (stoppingRender) return stoppingRender;
-  const { activeChild, activeProjectId } = renderState;
+  const { activeChild, activeProjectId, activeProjectIds } = renderState;
   if (!activeChild || !activeProjectId) return;
+  const ids = activeProjectIds.length ? activeProjectIds : [activeProjectId];
   stoppingRender = stopProcessTree(activeChild)
-    .then(() => restoreCanceledRender(activeProjectId))
+    .then(() => { for (const id of ids) restoreCanceledRender(id); })
     .finally(() => {
       stoppingRender = undefined;
       if (!activeChild.pid || activeChild.exitCode !== null || activeChild.signalCode !== null) clearRenderState();

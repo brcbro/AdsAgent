@@ -15,12 +15,14 @@ export function BrollPanel() {
   const options = [...CUTS, ...(CUTS.includes(cut as (typeof CUTS)[number]) ? [] : [cut])];
   const pinned = d.brollPinned ?? [];
   const excluded = d.brollExcluded ?? [];
+  const voiceover = d.videoFormat === "broll_voiceover";
+  const focus = d.creativeStrategy?.brollCategories ?? [];
 
   return (
     <>
-      <Section title="B-roll settings" description="B-roll starts when the hook ends. Matching clips are picked automatically from the library for each sentence of the body.">
+      <Section title="B-roll settings" description={`${voiceover ? "B-roll plays the whole video." : "B-roll starts when the hook ends."} Matching clips are picked automatically for each sentence${d.creativeStrategy?.concept?.trim() ? ", steered by the creative strategy" : ""}${focus.length ? ` from ${focus.join(", ")}` : " from the whole library"}.`}>
         {/* Older projects without a presenter can still turn B-roll off; avatar videos always cut to B-roll after the hook. */}
-        {!d.avatar?.heygenAvatarId && (
+        {!voiceover && !d.avatar?.heygenAvatarId && (
           <SwitchRow
             title="Use B-roll after the intro"
             description="Off keeps the whole video on the waveform"
@@ -39,6 +41,22 @@ export function BrollPanel() {
             options={options.map((o) => ({ value: o, label: `${Number(o) / 1000}s`, title: o === "1800" ? "Fast cuts" : o === "3500" ? "Calm pacing" : undefined }))}
           />
           <Hint>Shorter clips feel faster. Use Apply edits to update a finished video.</Hint>
+        </div>
+        <div>
+          <div className="mb-1.5 text-sm font-medium text-fg">Shortest shot</div>
+          <Segmented
+            label="Shortest B-roll shot"
+            className="w-full"
+            value={String(d.brollMinClipMs ?? "")}
+            disabled={d.fullAvatar === true}
+            onChange={(v) => draft.update({ brollMinClipMs: v ? Number(v) : undefined })}
+            options={[
+              { value: "", label: "Default", title: "Follows BROLL_MIN_CLIP_MS in .env" },
+              ...["2000", "2500", "3000", "4000"].map((o) => ({ value: o, label: `${Number(o) / 1000}s` })),
+              ...(d.brollMinClipMs && !["2000", "2500", "3000", "4000"].includes(String(d.brollMinClipMs)) ? [{ value: String(d.brollMinClipMs), label: `${d.brollMinClipMs / 1000}s` }] : []),
+            ]}
+          />
+          <Hint>No B-roll shot is shorter than this; shorter ones are joined to their neighbour.</Hint>
         </div>
       </Section>
 

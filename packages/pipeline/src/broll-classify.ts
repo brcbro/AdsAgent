@@ -97,7 +97,7 @@ export function isStableFile(file: string, now = Date.now(), stableMs = STABLE_M
   } catch { return false; }
 }
 
-/** Known categories: the agent's four, plus any folder under clips/ and any category already in the catalog. */
+/** Known categories: BROLL_CATEGORIES, plus any folder under clips/ and any category already in the catalog. */
 export function knownCategories(catalog: BrollCatalogEntry[] = loadBrollCatalog()): string[] {
   const names = new Set<string>(BROLL_CATEGORIES);
   if (fs.existsSync(CLIPS_DIR)) {
@@ -140,13 +140,18 @@ const CATEGORY_HINTS: Record<string, string> = {
   Lifestyle: "travel, luxury, cars, beaches, pools, cities, freedom, leisure, aspirational living",
   "Deep Work": "a person working at a laptop or desk, typing, focused study, notes, home office, concentration",
   Community: "people talking or explaining to camera, gestures, groups, meetings, phones with social apps, interaction",
+  Business: "companies and their clients: handshakes, presentations, boardrooms, sales conversations, shops, warehouses, small business owners",
+  Office: "ordinary office life: colleagues at desks, open-plan offices, video calls, whiteboards, coffee in the office, paperwork",
+  Family: "families and home: parents with children, grandparents, couples, meals at the table, playing, everyday moments at home",
+  "Daily Life": "everyday routines outside the office: cooking, breakfast, groceries, commuting, walking the dog, errands, the neighbourhood",
+  Health: "health and care: doctors, nurses, clinics, pharmacies, therapy, exercise, healthy food, sleep, wellbeing",
 };
 
 export function classificationPrompt(categories: readonly string[]): { system: string; user: string } {
   const list = categories.map((c) => `- ${c}: ${CATEGORY_HINTS[c] ?? "footage that belongs to this library folder"}`).join("\n");
   return {
     system: [
-      "You sort stock B-roll clips for short German finance ads into library categories.",
+      "You sort stock B-roll clips for short German video ads (finance, business, family, everyday life, health) into library categories.",
       "You see a few frames sampled from one clip. Decide which ONE category fits best:",
       list,
       "Rules: category must be exactly one of the names above. confidence is your probability (0 to 1) that the category is right;",

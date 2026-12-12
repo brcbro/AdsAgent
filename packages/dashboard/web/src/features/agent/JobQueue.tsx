@@ -74,7 +74,7 @@ export function JobQueue({ jobs, totalJobs, sessionId, liveSessions, workerRunni
         <Segmented<Scope> label="Show jobs from" size="sm" value={scope} onChange={setScope}
           options={[{ value: "all", label: "All chats" }, { value: "chat", label: "This chat" }]} />
       </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div className="relative min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {!list.length && <p className="px-2 py-10 text-center text-sm text-fg-muted">{empty}</p>}
         {list.map((job) => (
           <JobCard key={job.id} job={job} current={job.sessionId === sessionId} chatArchived={!liveSessions.some((s) => s.id === job.sessionId)} />

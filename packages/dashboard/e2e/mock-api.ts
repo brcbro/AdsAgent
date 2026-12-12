@@ -62,6 +62,10 @@ export function fixtures() {
         rationale: "Opens loss-framed because that hook type ranks 1.6× above average in your account.", usedPatternIds: ["hook_type:loss_framed"] },
     ],
   };
+  const music: Array<Record<string, unknown>> = [
+    { file: "data/music/a.mp3", title: "Track A", artist: "Artist", mood: "energetic", available: true, previewUrl: "/data/music/a.mp3" },
+    { file: "data/music/premium--Velvet.mp3", title: "Velvet", artist: "", mood: "premium", custom: true, available: true, previewUrl: "/data/music/premium--Velvet.mp3" },
+  ];
   const broll: Array<Record<string, unknown>> = [
     { file: "/clips/Trading/chart.mp4", name: "trading_chart__x.mp4", preview: "", category: "Trading", tags: ["chart"], clipUrl: null, previewUrl: null },
     { file: "/clips/Lifestyle/beach.mp4", name: "beach_walk__y.mp4", preview: "", category: "Lifestyle", tags: ["beach"], clipUrl: null, previewUrl: null },
@@ -73,7 +77,7 @@ export function fixtures() {
   const metaConnections: Array<Record<string, unknown>> = [
     { id: "meta_client_b", platform: "meta", label: "Client B", accountIds: ["456"], enabled: true, source: "dashboard", tokenHint: "…9f3a", createdAt: iso(600), updatedAt: iso(600) },
   ];
-  return { projects, versions, agent, broll, ingest, metaConnections };
+  return { projects, versions, agent, broll, music, ingest, metaConnections };
 }
 
 export interface ApiCall { method: string; path: string; body: unknown }
@@ -86,6 +90,7 @@ export async function mockApi(page: Page) {
   const perf = { snoozed: new Set<string>(), accepted: new Set<string>() };
 
   await page.route("**/data/**", (route) => route.fulfill({ status: 404, body: "" }));
+  let shortlist: string[] = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -122,7 +127,39 @@ export async function mockApi(page: Page) {
       p.status = "rendering";
       return json({ ok: true });
     }
+    if (method === "POST" && (m = path.match(/^\/api\/projects\/([^/]+)\/(send|variants)$/))) {
+      const p = project(m[1]);
+      if (!p) return json({ error: "Not found" }, 404);
+      Object.assign(p, body as object, { status: "generating" });
+      const hooks = ((body as { hookVariants?: string[] }).hookVariants ?? []).filter((h) => h.trim());
+      return json(m[2] === "variants" ? { ok: true, ids: [p.id, ...hooks.map((_, i) => `${p.id}_h${String.fromCharCode(98 + i)}`)] } : { ok: true });
+    }
+    if (method === "PUT" && path === "/api/music/upload") {
+      const mood = url.searchParams.get("mood") ?? "corporate";
+      const title = url.searchParams.get("title") || "Upload";
+      const track = { file: `data/music/${mood}--${title}.mp3`, title, artist: "", mood, custom: true, available: true, previewUrl: `/data/music/${mood}--${title}.mp3` };
+      data.music.push(track);
+      return json({ ok: true, track });
+    }
     if (method === "POST" && path.endsWith("/download")) return json({ ok: true });
+    if (method === "GET" && path === "/api/avatars/shortlist") return json({ avatarIds: shortlist });
+    if (method === "PUT" && path === "/api/avatars/shortlist") {
+      shortlist = (body as { avatarIds: string[] }).avatarIds;
+      return json({ avatarIds: shortlist, updatedAt: new Date().toISOString() });
+    }
+    if (method === "GET" && path === "/api/motion-presets") {
+      return json([{ id: "calm", label: "Calm & natural", prompt: "relaxed posture, subtle hand movement", expressiveness: "less" }]);
+    }
+    if (method === "POST" && (m = path.match(/^\/api\/projects\/([^/]+)\/approval$/))) {
+      const p = project(m[1]) as Record<string, unknown> | undefined;
+      if (!p) return json({ error: "Not found" }, 404);
+      const b = body as { state: string; by: string; comment?: string };
+      const renderAt = (p.renderedAt as string | undefined) ?? (p.updatedAt as string);
+      Object.assign(p, { renderedAt: renderAt, approval: { ...b, at: new Date().toISOString(), renderAt }, approved: b.state === "approved",
+        exportName: p.exportName ?? "Concept" });
+      return json({ project: p, exported: b.state === "approved" ? "video/approved/Concept.mp4" : undefined });
+    }
+    if (method === "GET" && path.endsWith("/export")) return route.fulfill({ status: 403, json: { error: "Not approved" } });
     if (method === "GET" && path.startsWith("/api/video/")) return route.fulfill({ status: 404, body: "" });
     if (method === "GET" && path.includes("/versions/") && path.endsWith("/video")) return route.fulfill({ status: 404, body: "" });
     if (method === "GET" && path === "/api/render-status") return json({ rendering: false });
@@ -130,11 +167,11 @@ export async function mockApi(page: Page) {
       return json([
         { id: "meta-clean", name: "Meta Clean", fontFamily: "Arial", fontWeight: 600, fontSize: 32, color: "#fff", stroke: "none", shadow: "none", bottomPercent: 18, background: "rgba(0,0,0,.7)", mode: "phrase" },
         { id: "meta-bold", name: "Meta Bold", fontFamily: "Arial", fontWeight: 800, fontSize: 34, color: "#fff", stroke: "none", shadow: "none", bottomPercent: 20, mode: "word" },
+        { id: "editorial-serif", name: "Editorial Serif", look: "premium", fontFamily: "Georgia, serif", fontWeight: 400, fontSize: 30, color: "#fff", stroke: "none", shadow: "none", bottomPercent: 14, mode: "phrase", phraseWords: 5, fadeMs: 140 },
+        { id: "clean-corporate", name: "Clean Corporate", look: "premium", fontFamily: "Arial", fontWeight: 600, fontSize: 27, color: "#fff", stroke: "none", shadow: "none", bottomPercent: 13, background: "rgba(16,34,66,0.82)", mode: "phrase" },
       ]);
     }
-    if (method === "GET" && path === "/api/music-tracks") {
-      return json([{ file: "data/music/a.mp3", title: "Track A", artist: "Artist", available: true, previewUrl: "/data/music/a.mp3" }]);
-    }
+    if (method === "GET" && path === "/api/music-tracks") return json(data.music);
     if (method === "GET" && path === "/api/broll/catalog") return json(data.broll);
     if (method === "GET" && path === "/api/broll/ingest") return json(data.ingest);
     if (method === "POST" && path === "/api/broll/ingest/run") { data.ingest.running = true; data.ingest.total = 1; data.ingest.done = 0; return json({ ok: true, ...data.ingest }); }

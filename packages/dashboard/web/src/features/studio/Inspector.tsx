@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Tabs } from "radix-ui";
-import { AudioLines, Captions, ChevronDown, Film, Lock, Play, ScrollText, SlidersHorizontal, UserRound, Wand2 } from "lucide-react";
+import { AudioLines, Captions, ChevronDown, Copy, Film, Lock, Mic, Play, ScrollText, SlidersHorizontal, UserRound, Wand2 } from "lucide-react";
 import { cn } from "@/lib/format";
 import { usePref } from "@/lib/prefs";
 import { useMediaQuery } from "@/lib/hooks";
@@ -8,7 +8,7 @@ import { Button, DisabledReason } from "@/components/ui/button";
 import { Badge, Spinner } from "@/components/ui/primitives";
 import { Menu } from "@/components/ui/menu";
 import { useStudio } from "./studio-context";
-import { ACTION_COPY, type RenderAction } from "./useRenderActions";
+import type { RenderAction } from "./useRenderActions";
 import { AvatarPickerDialog } from "./AvatarPickerDialog";
 import { ScriptPanel } from "./panels/ScriptPanel";
 import { AudioPanel } from "./panels/AudioPanel";
@@ -87,7 +87,7 @@ export function Inspector() {
           </div>
         )}
         {TABS.map(({ id, Panel }) => (
-          <Tabs.Content key={id} value={id} className="min-h-0 flex-1 overflow-y-auto focus-visible:outline-none lg:min-h-0">
+          <Tabs.Content key={id} value={id} className="relative min-h-0 flex-1 overflow-y-auto focus-visible:outline-none lg:min-h-0">
             <fieldset disabled={draft.busy} className="min-w-0 disabled:opacity-70">
               <Panel />
             </fieldset>
@@ -104,6 +104,23 @@ function AvatarCard() {
   const { draft } = useStudio();
   const [open, setOpen] = useState(false);
   const avatar = draft.draft?.avatar;
+  if (draft.draft?.videoFormat === "broll_voiceover") {
+    return (
+      <div className="flex shrink-0 items-center gap-3 border-b border-line p-3">
+        <div className="grid h-14 w-11 shrink-0 place-items-center rounded-md border border-line bg-subtle text-fg-muted">
+          <Mic className="size-4" aria-hidden />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold text-fg">B-roll + voiceover</div>
+          <div className="mt-1"><Badge tone="info">No presenter</Badge></div>
+          <div className="mt-1 truncate text-xs text-fg-muted">ElevenLabs voice over B-roll the whole way</div>
+        </div>
+        <Button size="sm" variant="secondary" disabled={draft.busy} onClick={() => draft.update({ videoFormat: "avatar_broll" })}>
+          Use avatar
+        </Button>
+      </div>
+    );
+  }
   const isHeygen = !!avatar?.heygenAvatarId;
   // Older projects made before local previews were retired still render as "Waveform intro".
   const isLocal = !isHeygen && avatar?.name === "Local waveform preview";
@@ -137,7 +154,8 @@ function AvatarCard() {
 function ActionBar() {
   const { actions, draft } = useStudio();
   const primary = actions.primary;
-  const order: RenderAction[] = ["avatar", "apply"];
+  const order: RenderAction[] = ["avatar", "variants", "apply"];
+  const icon = (a: RenderAction) => (a === "apply" ? <Wand2 /> : a === "variants" ? <Copy /> : <Play />);
 
   return (
     <div className="shrink-0 space-y-2.5 border-t border-line bg-surface p-3 shadow-[0_-4px_12px_rgb(9_9_11/0.03)]">
@@ -154,7 +172,7 @@ function ActionBar() {
             onClick={() => actions.run(primary)}
           >
             {primary === "apply" ? <Wand2 /> : <Play className="fill-current" />}
-            <span className="truncate">{ACTION_COPY[primary].label}</span>
+            <span className="truncate">{actions.copy(primary).label}</span>
           </Button>
         </DisabledReason>
         </div>
@@ -166,15 +184,20 @@ function ActionBar() {
             </Button>
           }
           items={order.map((a) => ({
-            label: ACTION_COPY[a].label + (a === primary ? " · default" : ""),
-            description: actions.reasons[a] ?? ACTION_COPY[a].description,
-            icon: a === "apply" ? <Wand2 /> : <Play />,
+            label: actions.copy(a).label + (a === primary ? " · default" : ""),
+            description: actions.reasons[a] ?? actions.copy(a).description,
+            icon: icon(a),
             disabled: !!actions.reasons[a],
             onSelect: () => actions.run(a),
           }))}
         />
       </div>
-      <p className="text-xs leading-relaxed text-fg-muted">{ACTION_COPY[primary].description}</p>
+      <p className="text-xs leading-relaxed text-fg-muted">{actions.copy(primary).description}</p>
+      {!actions.reasons.variants && (
+        <Button variant="secondary" className="w-full" loading={actions.running === "variants"} onClick={() => actions.run("variants")}>
+          <Copy /> {actions.copy("variants").label}
+        </Button>
+      )}
     </div>
   );
 }

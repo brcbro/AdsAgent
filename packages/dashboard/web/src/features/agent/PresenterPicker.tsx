@@ -61,7 +61,7 @@ export function PresenterPicker({ value, onChange, disabled, className, chip, fo
           <Command label="Presenters" shouldFilter={false} loop>
             <Command.Input autoFocus value={query} onValueChange={setQuery} placeholder="Search presenters…"
               className="h-10 w-full border-b border-line bg-transparent px-3 text-sm text-fg outline-none placeholder:text-fg-muted" />
-            <Command.List className="max-h-72 overflow-y-auto p-1">
+            <Command.List className="relative max-h-72 overflow-y-auto p-1">
               {avatars.isError && <p className="px-3 py-6 text-center text-xs text-danger">Presenter list unavailable. Check the HeyGen settings.</p>}
               {!avatars.isError && !loaded.length && (avatars.isPending ? <div className="grid place-items-center py-6"><Spinner /></div>
                 : <Command.Empty className="px-3 py-6 text-center text-xs text-fg-muted">{ownership === "private" && !q ? "No avatars of your own yet. Try the HeyGen library." : "No presenters match."}</Command.Empty>)}

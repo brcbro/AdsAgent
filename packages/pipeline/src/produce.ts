@@ -8,7 +8,10 @@ import {
   REPO_ROOT,
   ADS_DIR,
   agentClipPath,
-  savedAvatarClip,
+  savedSourceClip,
+  voiceoverClipPath,
+  isVoiceoverFormat,
+  strategyText,
   adDir,
   ensureDir,
   estimateDurationMs,
@@ -21,11 +24,12 @@ import { publishToVideoFolder } from "./publish.js";
 import { saveRenderVersion } from "./versions.js";
 import { loadReusableNarration, narrationRequest, synthesize } from "./elevenlabs.js";
 import { ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
-import { getAvatarLook, getVoice, type HeyGenAvatar } from "./heygen.js";
+import { getAvatarLook, getVoice, resolveLook, type HeyGenAvatar } from "./heygen.js";
 import { config } from "./config.js";
 import { hookEnd, parseSilenceDetect, proportionalWords, validHookText, wordsFromSrt, type Pause } from "./timing.js";
 import { resolveFfmpegBin } from "./ffmpeg-render.js";
 import { assertScriptCompliant } from "./compliance.js";
+import { avatarAllowed } from "./avatar-catalog.js";
 import { planBeatsForAd } from "./beat-plan.js";
 import { renderAd, applyOutputSpeed } from "./render-ad.js";
 
@@ -72,14 +76,35 @@ const probeDurationMs = probeMediaDurationMs;
 function readSavedBeats(beatsPath: string, meta: ProjectMetadata): Beat[] | undefined {
   if (!fs.existsSync(beatsPath)) return undefined;
   try {
-    const saved = JSON.parse(fs.readFileSync(beatsPath, "utf-8")) as { beats?: Beat[]; scriptDe?: string; hookDe?: string };
+    const saved = JSON.parse(fs.readFileSync(beatsPath, "utf-8")) as { beats?: Beat[]; scriptDe?: string; hookDe?: string; cut?: object };
     if (!Array.isArray(saved.beats)) return undefined;
     if (saved.scriptDe !== undefined && (saved.scriptDe !== meta.scriptDe || (saved.hookDe ?? "") !== (meta.hookDe ?? ""))) {
       console.log(`[${meta.id}] Script or hook changed since the last render: planning the cuts again`);
       return undefined;
     }
+    // Files from before cut settings were recorded count as "no settings".
+    if (JSON.stringify(saved.cut ?? {}) !== JSON.stringify(cutSettings(meta))) {
+      console.log(`[${meta.id}] Cut length changed since the last render: planning the cuts again`);
+      return undefined;
+    }
     return saved.beats;
   } catch { return undefined; }
+}
+
+/** The settings the B-roll cut points depend on, recorded with them in beats.json. */
+export function cutSettings(meta: Pick<ProjectMetadata, "brollCutMs" | "brollMinClipMs">): { cutMs?: number; minMs?: number } {
+  const minMs = meta.brollMinClipMs ?? config.brollMinClipMs();
+  return { ...(meta.brollCutMs !== undefined ? { cutMs: meta.brollCutMs } : {}), ...(minMs !== undefined ? { minMs } : {}) };
+}
+
+/** Engine, blinking and motion for this project's HeyGen render (unset fields follow .env). */
+export function avatarRenderOptions(meta: Pick<ProjectMetadata, "avatar">) {
+  return { engine: meta.avatar.engine, moreBlinking: meta.avatar.moreBlinking, motionPreset: meta.avatar.motionPreset };
+}
+
+/** Image finishing for this project (unset fields follow LOOK_GRAIN / LOOK_MATCH_COLOR). */
+export function finishSettings(meta: Pick<ProjectMetadata, "finish">): { grain: number; matchColor: boolean } {
+  return { grain: meta.finish?.grain ?? config.lookGrain(), matchColor: meta.finish?.matchColor ?? config.lookMatchColor() };
 }
 
 /** Real pauses in the voice track, used to hand over from the hook to B-roll between sentences. */
@@ -103,6 +128,7 @@ export async function runProduce(
 
   const dir = ensureDir(adDir(meta.id));
   const { skipHeygen } = options;
+  const voiceover = isVoiceoverFormat(meta);
 
   meta.status = "generating";
   meta.updatedAt = new Date().toISOString();
@@ -121,10 +147,11 @@ export async function runProduce(
   let avatarPath = agentAvatarPath;
 
   if (skipHeygen) {
-    const savedClip = savedAvatarClip(meta.id);
-    if (!savedClip) throw new Error("No saved source clip. Create an avatar video first.");
+    const savedClip = savedSourceClip(meta.id, meta.videoFormat);
+    if (!savedClip) throw new Error(voiceover ? "No saved voiceover. Create the video first." : "No saved source clip. Create an avatar video first.");
     avatarPath = savedClip;
-    const source = avatarPath === agentAvatarPath ? "agent" : "ads";
+    const fromVoiceover = avatarPath === voiceoverClipPath(meta.id);
+    const source = fromVoiceover ? "voiceover" : avatarPath === agentAvatarPath ? "agent" : "ads";
     console.log(`[${meta.id}] Reusing saved source clip (${source})`);
     seg.durationMs = await probeDurationMs(avatarPath);
     const propsPath = path.join(dir, "out", "render.props.json");
@@ -142,13 +169,30 @@ export async function runProduce(
       const tts = JSON.parse(fs.readFileSync(ttsPath, "utf8"));
       if (tts.scriptDe === meta.scriptDe && Array.isArray(tts.words) && tts.words.length) seg.words = tts.words;
     }
-    // A HeyGen-voiced clip newer than any ElevenLabs narration carries its own timings.
+    // A HeyGen-voiced clip newer than any ElevenLabs narration carries its own timings (not when the
+    // source is the ElevenLabs voiceover itself).
     const heygenWordsFile = heygenWordsPath(meta.id);
-    if (fs.existsSync(heygenWordsFile) && (!fs.existsSync(ttsPath) || fs.statSync(heygenWordsFile).mtimeMs >= fs.statSync(ttsPath).mtimeMs)) {
+    if (!fromVoiceover && fs.existsSync(heygenWordsFile) && (!fs.existsSync(ttsPath) || fs.statSync(heygenWordsFile).mtimeMs >= fs.statSync(ttsPath).mtimeMs)) {
       const saved = JSON.parse(fs.readFileSync(heygenWordsFile, "utf8"));
       if (saved.scriptDe === meta.scriptDe && Array.isArray(saved.words) && saved.words.length) seg.words = saved.words;
     }
+  } else if (voiceover) {
+    // "B-roll + voiceover": ElevenLabs narration, no presenter and no HeyGen call.
+    const audioPath = path.join(dir, "main.mp3");
+    const voiceId = meta.avatar.elevenLabsVoiceId;
+    const cached = loadReusableNarration(audioPath, narrationRequest(meta.scriptDe, voiceId));
+    if (cached) console.log(`[${meta.id}] Reusing matching ElevenLabs narration (main.mp3)`);
+    else console.log(`[${meta.id}] ElevenLabs ${config.elevenLabsModel()} voiceover (voice ${voiceId || config.elevenLabsVoiceId()})...`);
+    const tts = cached ?? await synthesize(meta.scriptDe, audioPath, voiceId);
+    seg.words = tts.words;
+    seg.audioPath = audioPath;
+    avatarPath = await buildVoiceoverSource(meta, audioPath);
+    seg.durationMs = await probeDurationMs(avatarPath);
+    console.log(`[${meta.id}] Voiceover ${(seg.durationMs / 1000).toFixed(1)}s, B-roll throughout`);
   } else {
+    if (!avatarAllowed(meta.avatar.heygenAvatarId, meta.avatar.ownership)) {
+      throw new Error(`Presenter ${meta.avatar.name ?? meta.avatar.heygenAvatarId} is not on the approved shortlist. Choose one of the shortlisted presenters.`);
+    }
     // Catch stale avatar selections before buying narration.
     const look = await getAvatarLook(meta.avatar.heygenAvatarId || config.heygenAvatarId());
     await useAvatarVoice(meta, look);
@@ -157,45 +201,50 @@ export async function runProduce(
     const heygenT0 = Date.now();
     ensureDir(path.dirname(agentAvatarPath));
 
-    if (options.elevenLabs) {
+    // The project's choice wins over the command line (the dashboard always passes --heygen-voice).
+    const elevenLabs = meta.avatar.voiceSource ? meta.avatar.voiceSource === "elevenlabs" : options.elevenLabs;
+    if (elevenLabs) {
       const audioPath = path.join(dir, "main.mp3");
+      const voiceId = meta.avatar.elevenLabsVoiceId;
       // A rerun (HeyGen poll timeout, render crash) keeps the exact same audio: no second TTS purchase, and
       // HeyGen's checkpoint, keyed on these audio bytes, resumes or reuses the avatar video instead of buying another.
-      const cached = loadReusableNarration(audioPath, narrationRequest(meta.scriptDe));
+      const cached = loadReusableNarration(audioPath, narrationRequest(meta.scriptDe, voiceId));
       if (cached) console.log(`[${meta.id}] Reusing matching ElevenLabs narration (main.mp3)`);
-      else console.log(`[${meta.id}] ElevenLabs ${config.elevenLabsModel()} TTS...`);
-      const tts = cached ?? await synthesize(meta.scriptDe, audioPath);
+      else console.log(`[${meta.id}] ElevenLabs ${config.elevenLabsModel()} TTS (voice ${voiceId || config.elevenLabsVoiceId()})...`);
+      const tts = cached ?? await synthesize(meta.scriptDe, audioPath, voiceId);
       seg.words = tts.words;
       seg.audioPath = audioPath;
       console.log(
         `[${meta.id}] HeyGen lip-sync (${tts.timestampSource} timestamps, ${(tts.durationMs / 1000).toFixed(1)}s audio)...`,
       );
-      const { durationMs } = await generateAvatarClip(audioPath, agentAvatarPath, {
+      const { durationMs, engine } = await generateAvatarClip(audioPath, agentAvatarPath, {
         avatarId: meta.avatar.heygenAvatarId,
         portrait,
+        ...avatarRenderOptions(meta),
         onStatus: (s) => process.stdout.write(`\r[${meta.id}] HeyGen: ${s}        `),
       });
       console.log();
       seg.durationMs = durationMs;
       console.log(
-        `[${meta.id}] Avatar ${(durationMs / 1000).toFixed(1)}s (HeyGen ${((Date.now() - heygenT0) / 1000 / 60).toFixed(1)} min)`,
+        `[${meta.id}] Avatar ${(durationMs / 1000).toFixed(1)}s, engine ${engine ?? "unknown"} (HeyGen ${((Date.now() - heygenT0) / 1000 / 60).toFixed(1)} min)`,
       );
     } else {
       const voice = meta.avatar.voiceName ? `voice "${meta.avatar.voiceName}"` : meta.avatar.voiceId ? `voice ${meta.avatar.voiceId}` : `default ${gender} voice`;
       console.log(`[${meta.id}] HeyGen avatar ${meta.avatar.heygenAvatarId} with ${voice} (${portrait ? "9:16" : "16:9"})...`);
-      const { durationMs, subtitlesPath } = await generateAvatarClip(meta.scriptDe, agentAvatarPath, {
+      const { durationMs, subtitlesPath, engine } = await generateAvatarClip(meta.scriptDe, agentAvatarPath, {
         avatarId: meta.avatar.heygenAvatarId,
         gender,
         voiceId: meta.avatar.voiceId,
         voiceModel: config.heygenVoiceModel(),
         portrait,
+        ...avatarRenderOptions(meta),
         onStatus: (s) => process.stdout.write(`\r[${meta.id}] HeyGen: ${s}        `),
       });
       console.log();
       seg.durationMs = durationMs;
       seg.words = saveHeygenWords(meta, durationMs, subtitlesPath);
       console.log(
-        `[${meta.id}] Avatar ${(durationMs / 1000).toFixed(1)}s (HeyGen ${((Date.now() - heygenT0) / 1000 / 60).toFixed(1)} min)`,
+        `[${meta.id}] Avatar ${(durationMs / 1000).toFixed(1)}s, engine ${engine ?? "unknown"} (HeyGen ${((Date.now() - heygenT0) / 1000 / 60).toFixed(1)} min)`,
       );
     }
     fs.copyFileSync(agentAvatarPath, adAvatarPath);
@@ -208,7 +257,7 @@ export async function runProduce(
     seg.beats = savedBeats;
   } else {
     let introMs = meta.introMs;
-    if (meta.avatarUntil === "hook") {
+    if (!voiceover && meta.avatarUntil === "hook") {
       const end = hookEnd(
         seg.words, seg.durationMs ?? seg.estimatedMs ?? 30000, meta.introMs,
         await detectPauses(avatarPath), validHookText(meta.scriptDe, meta.hookDe),
@@ -219,23 +268,37 @@ export async function runProduce(
     seg.beats = planBeatsForAd(seg, introMs, meta.id, {
       fullAvatar: meta.fullAvatar,
       brollCutMs: meta.brollCutMs,
+      minClipMs: cutSettings(meta).minMs,
+      cut: cutSettings(meta),
       fastCuts: meta.fastCuts,
       semantic: options.semanticBroll,
       pinned: meta.brollPinned,
       excluded: meta.brollExcluded,
       hookDe: meta.hookDe,
+      noPresenter: voiceover,
+      // Hook variants and their original share one seed, so the body gets the same B-roll in each.
+      seed: meta.variantOf ?? (meta.hookVariants?.some((h) => h.trim()) ? meta.id : undefined),
+      strategy: { text: strategyText(meta.creativeStrategy), categories: meta.creativeStrategy?.brollCategories },
     });
   }
 
   meta.status = "rendering";
+  // A hook variant plays the music from the same point as its original (rendered first in the same run).
+  if (meta.variantOf && meta.music?.enabled !== false && meta.music?.startOffsetMs === undefined) {
+    const original = loadMetadata(meta.variantOf);
+    const start = original?.music?.file === meta.music?.file ? original?.music?.startOffsetMs : undefined;
+    if (start !== undefined && meta.music) meta.music = { ...meta.music, startOffsetMs: start };
+  }
   saveMetadata(meta);
 
   const renderer = options.renderer;
   const renderT0 = Date.now();
-  let renderPath = await renderAd(meta, seg, renderer, {
+  // The voiceover source is the only voice: never render it muted.
+  let renderPath = await renderAd(voiceover ? { ...meta, muteAvatar: false } : meta, seg, renderer, {
     skipHeygen,
     factory: options.factory,
     save: saveMetadata,
+    finish: finishSettings(meta),
   });
   const renderSec = (Date.now() - renderT0) / 1000;
   console.log(
@@ -253,6 +316,8 @@ export async function runProduce(
   meta.outputFile = finalPath;
   meta.status = "done";
   meta.updatedAt = new Date().toISOString();
+  // A new render needs a new approval (see isApproved).
+  meta.renderedAt = meta.updatedAt;
   saveMetadata(meta);
 
   // History is a convenience: a failed copy must not fail an otherwise finished render.
@@ -263,6 +328,24 @@ export async function runProduce(
   }
   console.log(`[${meta.id}] Done → ${path.relative(REPO_ROOT, out)}`);
   return meta;
+}
+
+/** A black picture carrying the narration: the voiceover video's source, reused by Apply edits. */
+async function buildVoiceoverSource(meta: ProjectMetadata, audioPath: string): Promise<string> {
+  const out = voiceoverClipPath(meta.id);
+  const [width, height] = meta.aspectRatio === "9:16" ? [1080, 1920] : [1920, 1080];
+  const audioMs = await probeDurationMs(audioPath);
+  const pending = `${out}.pending.mp4`;
+  await runMedia(resolveFfmpegBin(), [
+    "-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", `color=c=black:s=${width}x${height}:r=30:d=${(audioMs / 1000).toFixed(3)}`,
+    "-i", audioPath,
+    "-map", "0:v", "-map", "1:a", "-shortest",
+    "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "192k", pending,
+  ], { timeoutMs: ffmpegTimeoutMs(audioMs) });
+  fs.renameSync(pending, out);
+  return out;
 }
 
 /** No voice chosen: use the avatar's own HeyGen voice (shared by all its looks) and record its name. */
@@ -288,7 +371,8 @@ export function saveHeygenWords(meta: ProjectMetadata, durationMs: number, subti
   if (!words.length) words = proportionalWords(meta.scriptDe, durationMs);
   ensureDir(adDir(meta.id));
   fs.writeFileSync(heygenWordsPath(meta.id), JSON.stringify({ scriptDe: meta.scriptDe, voiceId: meta.avatar.voiceId, voiceModel: config.heygenVoiceModel(),
-    avatarId: meta.avatar.heygenAvatarId, aspectRatio: meta.aspectRatio === "9:16" ? "9:16" : "16:9", source, words }, null, 2));
+    avatarId: meta.avatar.heygenAvatarId, aspectRatio: meta.aspectRatio === "9:16" ? "9:16" : "16:9",
+    look: resolveLook(avatarRenderOptions(meta)).key, source, words }, null, 2));
   console.log(`[${meta.id}] Caption timings: ${source === "srt" ? "HeyGen subtitles" : "estimated from clip length"}`);
   return words;
 }

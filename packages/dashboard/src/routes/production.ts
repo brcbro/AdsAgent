@@ -1,6 +1,7 @@
+import { avatarAllowed } from "../../../pipeline/src/avatar-catalog.js";
 import type express from "express";
-import { DEFAULT_MUSIC, ProjectMetadata, savedAvatarClip } from "@ai-ads/core";
-import { loadMetadata, saveMetadata } from "@ai-ads/pipeline";
+import { DEFAULT_MUSIC, ProjectMetadata, isVoiceoverFormat, savedSourceClip } from "@ai-ads/core";
+import { assertScriptCompliant, buildHookVariants, loadMetadata, saveMetadata } from "@ai-ads/pipeline";
 import type { DashboardContext } from "../context.js";
 import { asyncHandler } from "../http.js";
 import { renderState, restoreCanceledRender, startProduce, stopProduce } from "../render-state.js";
@@ -39,16 +40,29 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
   }
 
   /** Starts the child; if that throws, the project is not left showing "generating". */
-  function start(id: string, opts: Parameters<typeof startProduce>[1]): void {
+  function start(id: string | string[], opts: Parameters<typeof startProduce>[1]): void {
     try {
       startProduce(id, opts);
     } catch (err) {
-      restoreCanceledRender(id);
+      for (const one of Array.isArray(id) ? id : [id]) restoreCanceledRender(one);
       throw err;
     }
   }
 
-  /** Save form + produce video with the selected HeyGen avatar and voice, then B-roll, captions and music. */
+  /** Why a project can't be produced from scratch, or null. */
+  function cannotProduce(meta: ProjectMetadata): string | null {
+    if (!isVoiceoverFormat(meta) && !meta.avatar?.heygenAvatarId) return "Select an avatar first";
+    if (!isVoiceoverFormat(meta) && !avatarAllowed(meta.avatar.heygenAvatarId, meta.avatar.ownership)) {
+      return "This presenter is not on the approved shortlist. Choose a shortlisted presenter.";
+    }
+    if (!meta.scriptDe?.trim()) return "Script is required";
+    return null;
+  }
+
+  /**
+   * Save form + produce video: the selected HeyGen avatar and voice for the hook then B-roll ("Avatar + B-roll"),
+   * or ElevenLabs narration over B-roll the whole way ("B-roll + voiceover"); then captions and music.
+   */
   app.post("/api/projects/:id/send", (req, res) => {
     if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });
 
@@ -58,12 +72,8 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     const result = prepareRender(id, { ...body, avatarUntil: "hook", fullAvatar: false }, "generating");
     if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
     const meta = result.data;
-    if (!meta.avatar?.heygenAvatarId) {
-      return res.status(400).json({ error: "Select an avatar first" });
-    }
-    if (!meta.scriptDe?.trim()) {
-      return res.status(400).json({ error: "Script is required" });
-    }
+    const problem = cannotProduce(meta);
+    if (problem) return res.status(400).json({ error: problem });
 
     saveMetadata(meta);
     start(meta.id, { shuffleBroll: true });
@@ -71,19 +81,55 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     res.json({ ok: true, status: "started", id: meta.id });
   });
 
+  /**
+   * One video per hook: this project with its own hook (Hook A) plus a variant project per alternative hook,
+   * each with the same body and settings. All of them render one after another in a single pipeline run.
+   */
+  app.post("/api/projects/:id/variants", (req, res) => {
+    if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });
+    const id = req.params.id;
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+    const result = prepareRender(id, { ...body, avatarUntil: "hook", fullAvatar: false }, "generating");
+    if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
+    const parent = result.data;
+    const problem = cannotProduce(parent);
+    if (problem) return res.status(400).json({ error: problem });
+    if (parent.variantOf) return res.status(400).json({ error: "This is already a hook variant; add hooks on the original project" });
+
+    let variants: ProjectMetadata[];
+    try {
+      variants = buildHookVariants(parent, loadMetadata);
+    } catch (err) {
+      return res.status(400).json({ error: (err as Error).message });
+    }
+    if (!variants.length) return res.status(400).json({ error: "Add at least one more hook first" });
+    const busy = variants.find((v) => { const s = loadMetadata(v.id)?.status; return s === "generating" || s === "rendering"; });
+    if (busy) return res.status(409).json({ error: `${busy.variantLabel} is still rendering` });
+    // Claims are checked for every script before anything is paid for.
+    try {
+      for (const meta of [parent, ...variants]) assertScriptCompliant(meta.scriptDe);
+    } catch (err) {
+      return res.status(400).json({ error: (err as Error).message });
+    }
+
+    saveMetadata(parent);
+    for (const v of variants) saveMetadata({ ...v, status: "generating" });
+    start([parent.id, ...variants.map((v) => v.id)], { shuffleBroll: true });
+    res.json({ ok: true, status: "started", ids: [parent.id, ...variants.map((v) => v.id)] });
+  });
+
   /** Re-render captions/music only — reuses HeyGen clip + B-roll (no new avatar generation). */
   app.post("/api/projects/:id/recaption", (req, res) => {
     if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });
 
-    if (!savedAvatarClip(req.params.id)) {
-      return res.status(400).json({
-        error: "No saved source clip — create an avatar video first",
-      });
-    }
-
     const result = prepareRender(req.params.id, req.body, "rendering");
     if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
     const meta = result.data;
+    if (!savedSourceClip(meta.id, meta.videoFormat)) {
+      return res.status(400).json({
+        error: isVoiceoverFormat(meta) ? "No saved voiceover — create the video first" : "No saved source clip — create an avatar video first",
+      });
+    }
 
     saveMetadata(meta);
     start(meta.id, { skipHeygen: true });
@@ -96,6 +142,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     res.json({
       rendering: isRendering(),
       projectId: renderState.activeProjectId ?? agent?.projectId,
+      projectIds: renderState.activeProjectIds.length ? renderState.activeProjectIds : undefined,
       source: renderState.rendering ? "editor" : agent ? "agent" : null,
       startedAt: renderState.startedAt,
       lastLine: renderState.lastLine,
@@ -105,7 +152,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
   app.post("/api/render/cancel", asyncHandler(async (req, res, next) => {
     const projectId = String(req.body?.projectId ?? renderState.activeProjectId ?? agentDashboard.active()?.projectId ?? "");
     try {
-      if (projectId === renderState.activeProjectId) await stopProduce();
+      if (projectId === renderState.activeProjectId || renderState.activeProjectIds.includes(projectId)) await stopProduce();
       else if (projectId === agentDashboard.active()?.projectId) await agentDashboard.cancelProject(projectId);
       else if (!isRendering() && /^[A-Za-z0-9_-]+$/.test(projectId)) {
         const meta = loadMetadata(projectId);

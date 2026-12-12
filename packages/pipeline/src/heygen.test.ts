@@ -3,7 +3,62 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { generateAvatarClip, isPublicHeyGenAvatar, listPrivateAvatars, listPublicAvatars, listVoices } from "./heygen.js";
+import { createHash } from "node:crypto";
+import { generateAvatarClip, isPublicHeyGenAvatar, listPrivateAvatars, listPublicAvatars, listVoices, pickEngine } from "./heygen.js";
+
+test("engine choice: newest the look supports, a named preference first, Avatar IV when the look lists none", () => {
+  assert.equal(pickEngine(["avatar_iv", "avatar_v", "heygen-avatar-6"]), "avatar_v");
+  assert.equal(pickEngine(["avatar_iv", "heygen-avatar-6", "heygen-avatar-6-turbo"]), "heygen-avatar-6");
+  assert.equal(pickEngine(["avatar_iii", "avatar_iv"]), "avatar_iv");
+  assert.equal(pickEngine(["avatar_iv", "avatar_v"], "avatar_iv"), "avatar_iv");
+  // A preference the look does not support falls back to the newest it does.
+  assert.equal(pickEngine(["avatar_iv", "heygen-avatar-6"], "avatar_v"), "heygen-avatar-6");
+  assert.equal(pickEngine(["something_else"]), undefined);
+  assert.equal(pickEngine(undefined), "avatar_iv");
+  assert.equal(pickEngine([], "avatar_v"), "avatar_v");
+});
+
+test("Avatar V renders with more_blinking when enabled; other engines never get it", async t => {
+  const original = globalThis.fetch; const key = process.env.HEYGEN_API_KEY;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heygen-engine-test-"));
+  const out = path.join(dir, "avatar.mp4");
+  t.after(() => {
+    globalThis.fetch = original; if (key === undefined) delete process.env.HEYGEN_API_KEY; else process.env.HEYGEN_API_KEY = key;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.HEYGEN_API_KEY = "test-key";
+  let engines = ["avatar_iv", "avatar_v"]; let body: Record<string, unknown> | undefined;
+  globalThis.fetch = async (url, init) => {
+    const p = new URL(String(url)).pathname;
+    if (p === "/v3/avatars/looks/presenter") return Response.json({ data: { id: "presenter", name: "Presenter", supported_api_engines: engines, default_voice_id: "v" } });
+    if (p === "/v3/users/me") return Response.json({ data: { billing_type: "subscription" } });
+    if (p === "/v3/videos") { body = JSON.parse(String(init?.body)); return Response.json({ data: { video_id: "vid" } }); }
+    if (p === "/v3/videos/vid") return Response.json({ data: { status: "failed", failure_message: "Stop before download" } });
+    throw new Error(`Unexpected endpoint: ${p}`);
+  };
+  await assert.rejects(generateAvatarClip("Hallo.", out, { avatarId: "presenter", engine: "auto", moreBlinking: true }), /Stop before download/);
+  assert.deepEqual(body?.engine, { type: "avatar_v", more_blinking: true });
+  fs.rmSync(`${out}.heygen.json`, { force: true });
+  engines = ["avatar_iv", "heygen-avatar-6"];
+  await assert.rejects(generateAvatarClip("Hallo.", out, { avatarId: "presenter", engine: "auto", moreBlinking: true }), /Stop before download/);
+  assert.deepEqual(body?.engine, { type: "heygen-avatar-6" });
+});
+
+test("a clip saved before engine selection is still reused under the Avatar IV setting", async t => {
+  const original = globalThis.fetch;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heygen-legacy-test-"));
+  const audio = path.join(dir, "voice.mp3"); const out = path.join(dir, "avatar.mp4");
+  fs.writeFileSync(audio, "mock audio"); fs.writeFileSync(out, "finished clip");
+  t.after(() => { globalThis.fetch = original; fs.rmSync(dir, { recursive: true, force: true }); });
+  // The fingerprint exactly as it was computed before engine selection existed.
+  const legacy = createHash("sha256").update(fs.readFileSync(audio))
+    .update(JSON.stringify({ avatarId: "presenter", portrait: true, voiceId: undefined, gender: undefined, voiceModel: undefined })).digest("hex");
+  fs.writeFileSync(`${out}.heygen.json`, JSON.stringify({ fingerprint: legacy, key: "k", createdAt: "x", videoId: "old",
+    body: { engine: { type: "avatar_iv" } }, downloadedAt: "x", durationMs: 3000, bytes: fs.statSync(out).size }));
+  globalThis.fetch = async () => { throw new Error("no network call expected"); };
+  assert.deepEqual(await generateAvatarClip(audio, out, { avatarId: "presenter", engine: "avatar_iv", moreBlinking: false }),
+    { durationMs: 3000, subtitlesPath: undefined, engine: "avatar_iv" });
+});
 
 test("v3 catalog follows cursors, maps look IDs, retains public UUIDs and rejects broken pagination", async t => {
   const original = globalThis.fetch; const key = process.env.HEYGEN_API_KEY;
@@ -99,7 +154,9 @@ test("a HeyGen poll timeout keeps the video ID so a retry resumes polling, and a
   fs.writeFileSync(out, "finished clip");
   fs.writeFileSync(`${out}.heygen.json`, JSON.stringify({ ...saved, status: "completed", downloadedAt: new Date().toISOString(), durationMs: 4200, bytes: fs.statSync(out).size }));
   globalThis.fetch = async () => { throw new Error("no network call expected"); };
-  assert.deepEqual(await generateAvatarClip(audio, out, opts), { durationMs: 4200, subtitlesPath: undefined });
+  assert.deepEqual(await generateAvatarClip(audio, out, opts), { durationMs: 4200, subtitlesPath: undefined, engine: "avatar_iv" });
+  // Another engine setting is a different video and is not reused.
+  await assert.rejects(generateAvatarClip(audio, out, { ...opts, engine: "avatar_v" }), /no network call expected/);
   // Different audio (a new TTS take) is a different video and is not reused.
   fs.writeFileSync(audio, "other audio");
   await assert.rejects(generateAvatarClip(audio, out, opts), /no network call expected/);

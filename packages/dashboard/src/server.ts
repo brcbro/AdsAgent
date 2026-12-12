@@ -41,10 +41,10 @@ const ctx: DashboardContext = {
 registerProjectRoutes(app);
 registerProductionRoutes(app, ctx);
 registerAvatarRoutes(app);
-registerMediaRoutes(app);
 // The B-roll classifier waits while a manual render or an agent job runs (same rule as the worker's render lock).
 // The Library is kept in the database: restored on start, re-stored after every change.
 const librarySync = installLibrarySync();
+registerMediaRoutes(app, librarySync);
 registerLibraryStorageRoutes(app, librarySync);
 const brollIngest = installBrollIngest({ busy: () => ctx.isRendering(), onRun: () => librarySync.poke() });
 registerBrollRoutes(app, brollIngest, librarySync);

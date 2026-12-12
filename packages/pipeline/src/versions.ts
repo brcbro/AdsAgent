@@ -8,7 +8,7 @@ export const MAX_RENDER_VERSIONS = 10;
 /** Settings that shaped a render; stored with each version so versions can be compared and restored. */
 export const VERSION_SETTING_FIELDS = [
   "title", "scriptDe", "hookDe", "aspectRatio", "outputSpeed", "introMs", "avatarUntil", "fullAvatar", "brollCutMs",
-  "avatar", "music", "captions", "brollPinned", "brollExcluded",
+  "avatar", "music", "captions", "brollPinned", "brollExcluded", "videoFormat", "creativeStrategy", "hookVariants",
 ] as const;
 
 export type VersionSettings = Partial<Pick<ProjectMetadata, (typeof VERSION_SETTING_FIELDS)[number]>>;

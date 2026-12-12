@@ -26,6 +26,8 @@ export type RenderOptions = {
   factory: boolean;
   /** Persist metadata mid-render (music start offset is chosen here). */
   save: (meta: ProjectMetadata) => void;
+  /** Image finishing (ffmpeg renderer only). */
+  finish?: { grain: number; matchColor: boolean };
 };
 
 const musicDurationMs = probeMediaDurationMs;
@@ -98,6 +100,8 @@ export async function renderAd(
     popIn: preset.popIn,
     mode: preset.mode,
     phraseWords: preset.phraseWords,
+    look: preset.look,
+    fadeMs: preset.fadeMs,
     uppercase:
       (meta.captions as { uppercase?: boolean })?.uppercase === true || opts.factory,
   };
@@ -168,6 +172,7 @@ export async function renderAd(
       outFile,
       workDir: path.join(outDir, "ffmpeg-work"),
       outputSpeed: meta.outputSpeed ?? 1,
+      finish: opts.finish,
     });
     return outFile;
   }

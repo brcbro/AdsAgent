@@ -1,9 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, ChevronLeft, ChevronRight, Star, UserRound, UserX } from "lucide-react";
+import { BadgeCheck, Check, ChevronLeft, ChevronRight, ListChecks, Star, UserRound, UserX } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { api, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/format";
 import { useDebounced } from "@/lib/hooks";
 import { usePrefs, type SavedAvatar, type SavedVoice } from "@/lib/prefs";
-import { useAvatars, useAvatarVoice } from "@/lib/queries";
+import { keys, useAvatars, useAvatarVoice, useShortlist } from "@/lib/queries";
 import type { AvatarConfig, HeyGenAvatar } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -34,7 +37,19 @@ export function AvatarPickerDialog({ open, onOpenChange }: { open: boolean; onOp
   const [portrait, setPortrait] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [editShortlist, setEditShortlist] = useState(false);
+  const [avatarV, setAvatarV] = useState(false);
   const q = useDebounced(search.trim(), 250);
+  const queryClient = useQueryClient();
+  const shortlist = useShortlist().data?.avatarIds ?? [];
+  const onShortlist = (id: string) => shortlist.includes(id);
+  async function toggleShortlist(a: SavedAvatar) {
+    const next = onShortlist(a.id) ? shortlist.filter((id) => id !== a.id) : [...shortlist, a.id];
+    try {
+      queryClient.setQueryData(keys.shortlist, await api.saveShortlist(next));
+      await queryClient.invalidateQueries({ queryKey: ["avatars"] });
+    } catch (err) { toast.error("Couldn't update the shortlist", { description: errorMessage(err) }); }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -44,12 +59,13 @@ export function AvatarPickerDialog({ open, onOpenChange }: { open: boolean; onOp
     setPage(1);
   // Reset only when the dialog opens, not when the draft changes underneath it.
   }, [open]);
-  useEffect(() => setPage(1), [q, gender, portrait, view]);
+  useEffect(() => setPage(1), [q, gender, portrait, view, editShortlist, avatarV]);
 
   const remote = view === "mine" || view === "library";
   const avatars = useAvatars({ page, q, portrait: view === "library" && portrait, gender: gender === "any" ? undefined : gender,
-    ownership: view === "mine" ? "private" : "public" }, open && remote);
+    ownership: view === "mine" ? "private" : "public", all: view === "library" && editShortlist, avatarV: view === "library" && avatarV }, open && remote);
   const data = avatars.data;
+  const engines = new Map((data?.avatars ?? []).map((a) => [a.avatar_id, a.supported_api_engines ?? []]));
   const autoVoice = useAvatarVoice(selection?.id);
 
   const list: SavedAvatar[] = remote
@@ -127,7 +143,17 @@ export function AvatarPickerDialog({ open, onOpenChange }: { open: boolean; onOp
               options={[{ value: "any", label: "Any" }, { value: "female", label: "Female" }, { value: "male", label: "Male" }]}
             />
             {view === "library" && <Chip active={portrait} onClick={() => setPortrait(!portrait)}>Talking-head 9:16</Chip>}
+            {view === "library" && <Chip active={avatarV} onClick={() => setAvatarV(!avatarV)}>Avatar V</Chip>}
+            {view === "library" && <Chip active={editShortlist} onClick={() => setEditShortlist(!editShortlist)}>Edit shortlist{shortlist.length ? ` · ${shortlist.length}` : ""}</Chip>}
           </div>
+          {view === "library" && (shortlist.length > 0 || editShortlist) && (
+            <p className="flex items-center gap-1.5 border-b border-line bg-subtle px-5 py-2 text-xs text-fg-secondary" data-testid="shortlist-note">
+              <ListChecks className="size-3.5 shrink-0" />
+              {editShortlist
+                ? "Whole library shown. Use the tick on a presenter to add it to or remove it from the approved shortlist."
+                : `Only the ${shortlist.length} approved presenter${shortlist.length === 1 ? "" : "s"} can be chosen. Your own avatars are not restricted.`}
+            </p>
+          )}
 
           <div className="px-5 py-4">
             {remote && avatars.isPending ? (
@@ -159,7 +185,7 @@ export function AvatarPickerDialog({ open, onOpenChange }: { open: boolean; onOp
                         </div>
                         <div className="px-2.5 py-2">
                           <div className="truncate text-sm font-medium text-fg" title={a.name}>{a.name}</div>
-                          <div className="truncate text-xs text-fg-muted capitalize">{[a.gender, a.ownership === "private" ? "Mine" : undefined].filter(Boolean).join(" · ") || " "}</div>
+                          <div className="truncate text-xs text-fg-muted capitalize">{[a.gender, a.ownership === "private" ? "Mine" : undefined, engines.get(a.id)?.includes("avatar_v") ? "Avatar V" : undefined].filter(Boolean).join(" · ") || " "}</div>
                         </div>
                       </button>
                       <button
@@ -172,6 +198,19 @@ export function AvatarPickerDialog({ open, onOpenChange }: { open: boolean; onOp
                       >
                         <Star className={cn("size-3.5", isFav(a.id) && "fill-current")} />
                       </button>
+                      {view === "library" && (editShortlist || onShortlist(a.id)) && (
+                        <button
+                          type="button"
+                          disabled={!editShortlist}
+                          onClick={() => toggleShortlist(a)}
+                          aria-label={onShortlist(a.id) ? `Remove ${a.name} from the shortlist` : `Add ${a.name} to the shortlist`}
+                          aria-pressed={onShortlist(a.id)}
+                          className={cn("absolute bottom-14 left-1.5 grid size-7 place-items-center rounded-md bg-surface/90 shadow-sm",
+                            onShortlist(a.id) ? "text-success" : "text-fg-muted hover:text-fg")}
+                        >
+                          <BadgeCheck className="size-4" />
+                        </button>
+                      )}
                       {selected && <span className="absolute top-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-accent text-accent-fg shadow-md"><Check className="size-3.5" /></span>}
                     </div>
                   );

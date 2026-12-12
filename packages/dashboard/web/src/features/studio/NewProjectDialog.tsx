@@ -2,15 +2,15 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FileText, RectangleHorizontal, RectangleVertical, Sparkles } from "lucide-react";
+import { FileText, Film, RectangleHorizontal, RectangleVertical, Sparkles, UserRound } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { titleFromScript } from "@/lib/format";
 import { usePrefs } from "@/lib/prefs";
 import { keys, usePresets } from "@/lib/queries";
-import type { AspectRatio, Project } from "@/lib/types";
+import type { AspectRatio, Project, VideoFormat } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Hint, Input, Label, Segmented, Select } from "@/components/ui/primitives";
+import { Hint, Input, Label, Segmented, Select, Textarea } from "@/components/ui/primitives";
 
 const SAMPLE_SCRIPT = "Trading ohne System ist wie Fahren ohne Lenkrad — irgendwann crasht es. In unserem Training lernst du Schritt für Schritt, wie echte Profis denken und handeln. Klare Regeln, Risikomanagement, diszipliniertes Handeln. Kein Hype — nur Methodik, die funktioniert. Melde dich an und starte heute mit Struktur statt Bauchgefühl.";
 
@@ -25,6 +25,8 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [aspect, setAspect] = useState<AspectRatio>(prefs.defaultAspectRatio);
   const [start, setStart] = useState<Start>("blank");
   const [presetId, setPresetId] = useState(prefs.defaultPresetId);
+  const [format, setFormat] = useState<VideoFormat>("avatar_broll");
+  const [concept, setConcept] = useState("");
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -33,6 +35,8 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
     setAspect(prefs.defaultAspectRatio);
     setPresetId(prefs.defaultPresetId);
     setStart("blank");
+    setFormat("avatar_broll");
+    setConcept("");
   }, [open, prefs.defaultAspectRatio, prefs.defaultPresetId]);
 
   async function create(e: FormEvent) {
@@ -47,6 +51,8 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
         scriptDe: script,
         aspectRatio: aspect,
         captions: { presetId, fontSize: preset?.fontSize ?? 32, bottomPercent: preset?.bottomPercent },
+        videoFormat: format,
+        ...(concept.trim() ? { creativeStrategy: { concept: concept.trim() } } : {}),
       });
       client.setQueryData<Project[]>(keys.projects, (list) => [project, ...(list ?? [])]);
       client.setQueryData(keys.project(project.id), project);
@@ -89,6 +95,24 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
               { value: "16:9", label: <><RectangleHorizontal /> Horizontal 16:9</> },
             ]}
           />
+        </div>
+        <div>
+          <Label>Video type</Label>
+          <Segmented<VideoFormat>
+            label="Video type"
+            className="w-full"
+            value={format}
+            onChange={setFormat}
+            options={[
+              { value: "avatar_broll", label: <><UserRound /> Avatar + B-roll</> },
+              { value: "broll_voiceover", label: <><Film /> B-roll + voiceover</> },
+            ]}
+          />
+        </div>
+        <div>
+          <Label htmlFor="np-concept" hint="Optional">Creative strategy</Label>
+          <Textarea id="np-concept" rows={2} value={concept} maxLength={2000} onChange={(e) => setConcept(e.target.value)}
+            placeholder="The idea behind the video — B-roll is matched to it. Add client, audience and tone later in the Script tab." />
         </div>
         <div>
           <Label>Start with</Label>

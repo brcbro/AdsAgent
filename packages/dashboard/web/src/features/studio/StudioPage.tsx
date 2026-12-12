@@ -122,7 +122,7 @@ function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   return (
     <StudioContext.Provider value={value}>
-      <div className={cn("flex min-h-0 flex-1", wide ? "flex-row" : "flex-col overflow-y-auto")}>
+      <div className={cn("relative flex min-h-0 flex-1", wide ? "flex-row" : "flex-col overflow-y-auto")}>
         <Stage />
         <Inspector />
       </div>

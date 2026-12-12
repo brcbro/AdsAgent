@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { config } from "./config.js";
+import { MOTION_PROMPT_ENGINES, motionPreset } from "@ai-ads/core";
+import { config, HEYGEN_ENGINES, type HeyGenEngine, type HeyGenEnginePreference } from "./config.js";
 import { FFPROBE_TIMEOUT_MS, runMedia } from "./media-exec.js";
 
 const API = "https://api.heygen.com/v3";
@@ -23,7 +24,8 @@ type Look = { id: string; name: string; preview_image_url?: string; preview_vide
   default_voice_id?: string; group_id?: string };
 type Envelope<T> = { data: T; error?: { message?: string; code?: string }; has_more?: boolean; next_token?: string };
 
-async function apiRequest<T>(route: string, init: RequestInit = {}): Promise<Envelope<T>> {
+/** A HeyGen v3 API call; errors carry the status and message, never the key. */
+export async function apiRequest<T>(route: string, init: RequestInit = {}): Promise<Envelope<T>> {
   const headers = new Headers(init.headers);
   headers.set("X-Api-Key", config.heygenApiKey());
   const response = await fetch(`${API}${route}`, { ...init, headers, signal: AbortSignal.timeout(90_000) });
@@ -61,6 +63,32 @@ export async function getVoice(id: string): Promise<HeyGenVoice> {
 /** HeyGen generates the speech; ElevenLabs (by default V4) is the voice engine it uses. */
 export function elevenLabsVoiceSettings(model: string) {
   return { engine_settings: { engine_type: "elevenlabs", model } };
+}
+/**
+ * The engine to render a look with: the preferred one when the look lists it, otherwise the newest it supports.
+ * A look that lists no engines can only be trusted with the preferred engine (or Avatar IV under "auto").
+ */
+export function pickEngine(supported: string[] | undefined, preference: HeyGenEnginePreference = "auto"): HeyGenEngine | undefined {
+  if (!supported?.length) return preference === "auto" ? "avatar_iv" : preference;
+  const order = preference === "auto" ? HEYGEN_ENGINES : [preference, ...HEYGEN_ENGINES.filter(e => e !== preference)];
+  return order.find(e => supported.includes(e));
+}
+/**
+ * Engine, blinking and motion with .env defaults filled in, and the key they add to a clip's identity.
+ * Avatar IV with no extras is what every clip before these settings was rendered with: it adds nothing, so
+ * those clips keep their fingerprint and are reused. Any other setting is a different video.
+ */
+export function resolveLook(opts?: { engine?: HeyGenEnginePreference; moreBlinking?: boolean; motionPreset?: string }) {
+  const enginePreference = opts?.engine ?? config.heygenEngine();
+  const moreBlinking = opts?.moreBlinking ?? config.heygenMoreBlinking();
+  const motionId = opts?.motionPreset === "none" ? undefined : opts?.motionPreset ?? config.heygenMotionPreset();
+  const motion = motionPreset(motionId);
+  if (motionId && !motion) throw new Error(`Unknown motion preset: ${motionId}`);
+  const key: { engine?: HeyGenEnginePreference; moreBlinking?: boolean; motion?: string } = {
+    ...(enginePreference === "avatar_iv" && !moreBlinking ? {} : { engine: enginePreference, moreBlinking }),
+    ...(motion ? { motion: motion.id } : {}),
+  };
+  return { enginePreference, moreBlinking, motion, key };
 }
 export function isPortraitSourceAvatar(avatar: HeyGenAvatar): boolean {
   return `${avatar.preview_image_url ?? ""}${avatar.preview_video_url ?? ""}`.includes("preview_talk");
@@ -139,16 +167,24 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
   avatarId?: string; gender?: string; voiceId?: string; portrait?: boolean;
   /** ElevenLabs model HeyGen speaks the script with (script mode only). Defaults to HEYGEN_VOICE_MODEL / eleven_v4. */
   voiceModel?: string;
+  /** Engine preference; defaults to HEYGEN_ENGINE ("auto": the newest the look supports). */
+  engine?: HeyGenEnginePreference;
+  /** Avatar V only; defaults to HEYGEN_MORE_BLINKING. */
+  moreBlinking?: boolean;
+  /** Motion preset id (core MOTION_PRESETS) or "none"; defaults to HEYGEN_MOTION_PRESET. Avatar V and Avatar 6 only. */
+  motionPreset?: string;
   onStatus?: (status: string) => void;
   /** Polling limits; defaults are 45 min and 5 s. */
   pollTimeoutMs?: number; pollIntervalMs?: number;
-}): Promise<{ durationMs: number; subtitlesPath?: string }> {
+}): Promise<{ durationMs: number; subtitlesPath?: string; engine?: string }> {
   const avatarId = opts?.avatarId ?? config.heygenAvatarId();
   const portrait = opts?.portrait !== false;
   const isAudio = /\.(mp3|wav)$/i.test(scriptOrAudioPath);
   const voiceModel = isAudio ? undefined : opts?.voiceModel ?? config.heygenVoiceModel();
+  const look = resolveLook(opts);
+  const { enginePreference, moreBlinking, motion } = look;
   const source = isAudio ? fs.readFileSync(scriptOrAudioPath) : Buffer.from(scriptOrAudioPath);
-  const fingerprint = createHash("sha256").update(source).update(JSON.stringify({ avatarId, portrait, voiceId: opts?.voiceId, gender: opts?.gender, voiceModel })).digest("hex");
+  const fingerprint = createHash("sha256").update(source).update(JSON.stringify({ avatarId, portrait, voiceId: opts?.voiceId, gender: opts?.gender, voiceModel, ...look.key })).digest("hex");
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const checkpointPath = `${outPath}.heygen.json`;
   let saved: AvatarRequest | undefined;
@@ -159,7 +195,7 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
   if (request.downloadedAt && request.durationMs && fs.existsSync(outPath) && fs.statSync(outPath).size === request.bytes) {
     opts?.onStatus?.("reused saved clip");
     const srt = `${outPath}.srt`;
-    return { durationMs: request.durationMs, subtitlesPath: !isAudio && fs.existsSync(srt) ? srt : undefined };
+    return { durationMs: request.durationMs, subtitlesPath: !isAudio && fs.existsSync(srt) ? srt : undefined, engine: engineOf(request.body) };
   }
   if (!request.videoId) {
     if (request.submittedAt && Date.now() - Date.parse(request.submittedAt) > 23 * 60 * 60_000) {
@@ -170,9 +206,11 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
       if (avatar.status && !["completed", "ready"].includes(avatar.status)) throw new Error(`HeyGen avatar is ${avatar.status}; choose a ready avatar`);
       const balance = await getHeyGenBalance();
       if (balance.billingType === "wallet" && balance.remainingBalance !== undefined && balance.remainingBalance <= 0) throw new Error("HeyGen API wallet is empty");
-      const engines = avatar.supported_api_engines;
-      const engine = !engines?.length || engines.includes("avatar_iv") ? "avatar_iv" : engines.includes("avatar_iii") ? "avatar_iii" : engines.includes("avatar_v") ? "avatar_v" : undefined;
+      const engine = pickEngine(avatar.supported_api_engines, enginePreference);
       if (!engine) throw new Error("This avatar does not support API video generation");
+      opts?.onStatus?.(`engine ${engine}`);
+      const useMotion = !!motion && MOTION_PROMPT_ENGINES.includes(engine);
+      if (motion && !useMotion) opts?.onStatus?.(`motion preset "${motion.id}" skipped: ${engine} takes no motion prompt for this look`);
       save();
       if (isAudio && !request.assetId) {
         const form = new FormData();
@@ -182,7 +220,14 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
         request.assetId = upload.data.asset_id; save();
       }
       request.body = { type: "avatar", avatar_id: avatarId, aspect_ratio: portrait ? "9:16" : "16:9",
-        resolution: "1080p", fit: "cover", output_format: "mp4", engine: { type: engine },
+        resolution: "1080p", fit: "cover", output_format: "mp4",
+        engine: {
+          type: engine,
+          ...(engine === "avatar_v" && moreBlinking ? { more_blinking: true } : {}),
+          ...(useMotion && engine === "heygen-avatar-6" ? { motion_expressiveness: motion!.expressiveness } : {}),
+        },
+        // Top level, next to engine, as in HeyGen's Avatar 6 examples.
+        ...(useMotion ? { motion_prompt: motion!.prompt } : {}),
         ...(isAudio ? { audio_asset_id: request.assetId } : {
           script: scriptOrAudioPath,
           // The avatar's own voice unless another was chosen; all looks of one avatar share it.
@@ -226,7 +271,10 @@ export async function generateAvatarClip(scriptOrAudioPath: string, outPath: str
   const durationMs = await probeDurationMs(`${outPath}.download`);
   fs.renameSync(`${outPath}.download`, outPath);
   request.downloadedAt = new Date().toISOString(); request.durationMs = durationMs; request.bytes = fs.statSync(outPath).size; save();
-  return { durationMs, subtitlesPath };
+  return { durationMs, subtitlesPath, engine: engineOf(request.body) };
+}
+function engineOf(body?: Record<string, unknown>): string | undefined {
+  return (body?.engine as { type?: string } | undefined)?.type;
 }
 async function probeDurationMs(file: string): Promise<number> {
   const { stdout } = await runMedia("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file], { timeoutMs: FFPROBE_TIMEOUT_MS });

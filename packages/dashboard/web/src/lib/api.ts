@@ -1,5 +1,5 @@
 import type {
-  AgentJob, AgentSession, AgentSessionSummary, AgentState, ScriptCheck, WorkerInfo, AvatarPage, AvatarVoice, HeyGenVoice, LibraryImportReport, LibraryStorage, BrollClip, BrollImportResult, BrollIngestState, CaptionPreset, MusicTrack,
+  AgentJob, AgentSession, AvatarShortlist, MotionPreset, AgentSessionSummary, AgentState, ScriptCheck, WorkerInfo, AvatarPage, AvatarVoice, HeyGenVoice, LibraryImportReport, LibraryStorage, BrollClip, BrollImportResult, BrollIngestState, CaptionPreset, MusicTrack,
   Project, ProjectDraft, RenderStatus, RenderVersion, StudioConfig,
   AdSeriesPoint, AskAnswer, DiagnosisFix, KbBriefing, MetaConnection, MetaConnectionInput, MetaConnectionTest, PatternsResponse, PerformanceOverview, PlatformAd, ProjectPerformance,
   Suggestion, SuggestionKind, SyncReport, Teardown, TeardownReport,
@@ -54,8 +54,19 @@ export const api = {
 
   sendAvatar: (id: string, meta: Project) => request<{ ok: true }>(`/api/projects/${enc(id)}/send`, { json: meta }),
   applyEdits: (id: string, meta: Project) => request<{ ok: true }>(`/api/projects/${enc(id)}/recaption`, { json: meta }),
+  createVariants: (id: string, meta: Project) => request<{ ok: true; ids: string[] }>(`/api/projects/${enc(id)}/variants`, { json: meta }),
+  uploadMusic: (file: File, info: { mood: string; title?: string; artist?: string }) =>
+    request<{ ok: true; track?: MusicTrack }>(
+      `/api/music/upload?name=${enc(file.name)}&mood=${enc(info.mood)}&title=${enc(info.title ?? "")}&artist=${enc(info.artist ?? "")}`,
+      { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file },
+    ),
   cancelRender: (projectId: string) => request<{ ok: true }>("/api/render/cancel", { json: { projectId } }),
   renderStatus: () => request<RenderStatus>("/api/render-status"),
+  shortlist: () => request<AvatarShortlist>("/api/avatars/shortlist"),
+  saveShortlist: (avatarIds: string[]) => request<AvatarShortlist>("/api/avatars/shortlist", { method: "PUT", json: { avatarIds } }),
+  motionPresets: () => request<MotionPreset[]>("/api/motion-presets"),
+  review: (id: string, body: { state: "approved" | "changes_requested"; by: string; comment?: string }) =>
+    request<{ project: Project; exported?: string }>(`/api/projects/${enc(id)}/approval`, { json: body }),
   logDownload: (id: string, body: Record<string, unknown>) =>
     request<{ ok: true }>(`/api/projects/${enc(id)}/download`, { json: body }),
 
@@ -85,8 +96,10 @@ export const api = {
       xhr.send(file);
     }),
   studioConfig: () => request<StudioConfig>("/api/studio-config"),
-  avatars: (params: { page: number; q?: string; portrait?: boolean; gender?: string; ownership?: "public" | "private" }) => {
+  avatars: (params: { page: number; q?: string; portrait?: boolean; gender?: string; ownership?: "public" | "private"; all?: boolean; avatarV?: boolean }) => {
     const search = new URLSearchParams({ page: String(params.page) });
+    if (params.all) search.set("all", "1");
+    if (params.avatarV) search.set("engine", "avatar_v");
     if (params.ownership) search.set("ownership", params.ownership);
     if (params.q) search.set("q", params.q);
     if (params.portrait) search.set("portrait", "1");
@@ -198,6 +211,11 @@ export const api = {
 /** URL of a project's finished MP4. `version` busts the browser cache only after a new render. */
 export function videoUrl(id: string, version?: string | number): string {
   return `/api/video/${enc(id)}/final.mp4${version ? `?v=${enc(String(version))}` : ""}`;
+}
+
+/** The approved video under its export name (the server refuses it until the current render is approved). */
+export function exportUrl(id: string): string {
+  return `/api/projects/${enc(id)}/export`;
 }
 
 export function versionVideoUrl(id: string, versionId: string): string {

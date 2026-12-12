@@ -16,6 +16,10 @@ export type CaptionPreset = {
   popIn?: boolean;
   mode: "phrase" | "word";
   phraseWords?: number;
+  /** "premium": calm, elegant styles for high-end brands. Unset means the punchy social style. */
+  look?: "social" | "premium";
+  /** Fade each caption line in and out instead of cutting (ms each way). */
+  fadeMs?: number;
 };
 
 /** Professional Meta / Reels caption styles — phrase-based by default. */
@@ -587,7 +591,115 @@ export const CAPTION_PRESETS: CaptionPreset[] = [
     popIn: true,
     mode: "word",
   },
+  // Premium: calm, sentence-case styles for high-end brands. Georgia and Arial ship with Windows and
+  // macOS, so the exported video (ffmpeg/libass) uses the same typeface the editor previews.
+  {
+    id: "editorial-serif",
+    name: "Editorial Serif",
+    look: "premium",
+    fontFamily: "Georgia, 'Times New Roman', serif",
+    fontWeight: 400,
+    fontSize: 38,
+    color: "#FFFFFF",
+    stroke: "none",
+    shadow: "0 1px 6px rgba(0,0,0,0.55)",
+    bottomPercent: 14,
+    letterSpacing: "0.01em",
+    mode: "phrase",
+    phraseWords: 5,
+    fadeMs: 140,
+  },
+  {
+    id: "champagne-serif",
+    name: "Champagne Serif",
+    look: "premium",
+    fontFamily: "Georgia, 'Times New Roman', serif",
+    fontWeight: 400,
+    fontSize: 38,
+    color: "#EADFC4",
+    stroke: "none",
+    shadow: "0 1px 8px rgba(0,0,0,0.6)",
+    bottomPercent: 14,
+    letterSpacing: "0.02em",
+    mode: "phrase",
+    phraseWords: 4,
+    fadeMs: 160,
+  },
+  {
+    id: "serif-italic-lower",
+    name: "Serif Italic Lower Third",
+    look: "premium",
+    fontFamily: "Georgia, 'Times New Roman', serif",
+    fontWeight: 400,
+    fontSize: 34,
+    color: "#F7F4EE",
+    stroke: "none",
+    shadow: "0 1px 5px rgba(0,0,0,0.6)",
+    bottomPercent: 10,
+    fontStyle: "italic",
+    mode: "phrase",
+    phraseWords: 6,
+    fadeMs: 180,
+  },
+  {
+    id: "quiet-sans",
+    name: "Quiet Sans",
+    look: "premium",
+    fontFamily: "Helvetica Neue, Helvetica, Arial, sans-serif",
+    fontWeight: 400,
+    fontSize: 34,
+    color: "#FFFFFF",
+    stroke: "none",
+    shadow: "0 1px 4px rgba(0,0,0,0.5)",
+    bottomPercent: 12,
+    letterSpacing: "0.05em",
+    mode: "phrase",
+    phraseWords: 6,
+    fadeMs: 120,
+  },
+  {
+    id: "soft-box",
+    name: "Soft Box",
+    look: "premium",
+    fontFamily: "Helvetica Neue, Helvetica, Arial, sans-serif",
+    fontWeight: 400,
+    fontSize: 33,
+    color: "#FFFFFF",
+    stroke: "none",
+    shadow: "none",
+    bottomPercent: 13,
+    background: "rgba(12,12,12,0.55)",
+    letterSpacing: "0.02em",
+    mode: "phrase",
+    phraseWords: 6,
+    fadeMs: 120,
+  },
+  {
+    id: "clean-corporate",
+    name: "Clean Corporate",
+    look: "premium",
+    fontFamily: "Helvetica Neue, Helvetica, Arial, sans-serif",
+    fontWeight: 600,
+    fontSize: 34,
+    color: "#FFFFFF",
+    stroke: "none",
+    shadow: "none",
+    bottomPercent: 13,
+    background: "rgba(16,34,66,0.82)",
+    letterSpacing: "0.01em",
+    mode: "phrase",
+    phraseWords: 5,
+    fadeMs: 100,
+  },
 ];
+
+/** Caption style suggested for each strategy tone. */
+export const TONE_CAPTION_PRESET: Record<"energetic" | "professional" | "premium" | "warm", string> = {
+  energetic: "meta-highlight",
+  professional: "clean-corporate",
+  premium: "editorial-serif",
+  warm: "quiet-sans",
+};
 
 export function getCaptionPreset(id: string): CaptionPreset {
   return CAPTION_PRESETS.find((p) => p.id === id) ?? CAPTION_PRESETS[0];

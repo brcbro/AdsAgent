@@ -76,7 +76,7 @@ export function ChatThread({ session, jobs, busy }: { session?: AgentSession; jo
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={scroller} className="h-full overflow-y-auto" role="log" aria-live="polite" aria-label="Messages">
+      <div ref={scroller} className="relative h-full overflow-y-auto" role="log" aria-live="polite" aria-label="Messages">
         <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
           {!messages.length ? <Welcome sessionId={session?.id} /> : items}
           {busy && <Thinking job={activeJob} />}

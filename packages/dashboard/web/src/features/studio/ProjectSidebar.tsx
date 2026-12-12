@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import {
   Archive, ArrowDownUp, Check, Copy, Download, Film, Filter, Hash, MoreHorizontal, PanelLeftClose, Pencil, Plus, TrendingDown, Trophy, UserRound,
 } from "lucide-react";
-import { api, errorMessage, videoUrl } from "@/lib/api";
+import { api, errorMessage, exportUrl, videoUrl } from "@/lib/api";
 import { cn, isBusy, PROJECT_STATUS, relativeTime } from "@/lib/format";
 import { copyText, useInView } from "@/lib/hooks";
 import { keys, useProjectPerformance, useProjects } from "@/lib/queries";
@@ -99,7 +99,7 @@ export function ProjectSidebar({ activeId, onCollapse }: { activeId?: string; on
         )}
       </div>
 
-      <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Project list">
+      <nav className="relative min-h-0 flex-1 overflow-y-auto p-2" aria-label="Project list">
         {projects.isPending ? (
           Array.from({ length: 6 }, (_, i) => (
             <div key={i} className="flex items-center gap-3 p-2"><Skeleton className="size-11 rounded-md" /><div className="flex-1 space-y-2"><Skeleton className="h-3.5 w-3/4" /><Skeleton className="h-3 w-1/2" /></div></div>
@@ -158,6 +158,8 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
       });
       const saved = await api.saveProject(copy.id, {
         outputSpeed: project.outputSpeed, fullAvatar: project.fullAvatar, brollCutMs: project.brollCutMs,
+        videoFormat: project.videoFormat, creativeStrategy: project.creativeStrategy, hookDe: project.hookDe,
+        hookVariants: project.variantOf ? undefined : project.hookVariants,
       });
       client.setQueryData<Project[]>(keys.projects, (list) => [saved, ...(list ?? [])]);
       toast.success("Project duplicated");
@@ -191,11 +193,11 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
     { label: "Rename", icon: <Pencil />, onSelect: () => setRenaming(true), disabled: busy, keepFocus: true },
     { label: "Duplicate", icon: <Copy />, onSelect: duplicate },
     { label: "Copy project ID", icon: <Hash />, onSelect: async () => { if (await copyText(project.id)) toast.success("Project ID copied"); } },
-    ...(project.status === "done" ? [{
+    ...(project.status === "done" && project.approved ? [{
       label: "Download MP4", icon: <Download />, onSelect: () => {
         const a = document.createElement("a");
-        a.href = videoUrl(project.id, project.updatedAt);
-        a.download = `${project.title || project.id}.mp4`;
+        a.href = exportUrl(project.id);
+        a.download = `${project.exportName || project.title || project.id}.mp4`;
         a.click();
       },
     }] : []),
@@ -225,6 +227,7 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
           )}
           <div className="mt-1 flex items-center gap-1.5 text-xs text-fg-muted">
             <Badge tone={status.tone} dot pulse={busy} className="h-[18px] px-1.5">{status.label}</Badge>
+            {project.variantLabel && <Badge tone="info" className="h-[18px] px-1.5">{project.variantLabel}</Badge>}
             <span className="truncate">{relativeTime(project.updatedAt)}</span>
             <span aria-hidden>·</span>
             <span>{project.aspectRatio ?? "16:9"}</span>

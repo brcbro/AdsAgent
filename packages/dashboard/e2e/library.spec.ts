@@ -68,8 +68,14 @@ test("local paths are imported and Classify unclassified starts a run", async ({
 });
 
 test("Add clips can't be closed mid-upload, and a queued row removed during the upload is not uploaded", async ({ page }) => {
+  // Uploads stay in flight until the test lets them finish, so "Remove c.mp4" is always clicked while c is still
+  // queued (a fixed delay raced the click when the machine was busy).
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let started = 0;
   await page.route("**/api/broll/upload**", async (route) => {
-    await new Promise((r) => setTimeout(r, 700));
+    started++;
+    await gate;
     await route.fallback();
   });
   await page.goto("/library/broll");
@@ -78,9 +84,11 @@ test("Add clips can't be closed mid-upload, and a queued row removed during the 
   // Two upload at once; the third waits in the queue.
   await dialog.getByLabel("Choose clips").setInputFiles(["a.mp4", "b.mp4", "c.mp4"].map((name) => ({ name, mimeType: "video/mp4", buffer: Buffer.from("abc") })));
   await dialog.getByRole("button", { name: /^Upload/ }).click();
+  await expect.poll(() => started).toBe(2);
   await dialog.getByRole("button", { name: "Remove c.mp4" }).click();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
+  release();
   await expect(dialog.getByLabel("Uploaded")).toHaveCount(2);
   await expect(dialog.getByRole("button", { name: "Done" })).toBeEnabled();
   const uploads = api.calls.filter((c) => c.method === "PUT" && c.path === "/api/broll/upload");

@@ -35,7 +35,7 @@ export function CommandPalette() {
               placeholder="Search projects, pages and actions…"
               className="h-12 border-b border-line bg-transparent px-4 text-base text-fg outline-none placeholder:text-fg-muted"
             />
-            <Command.List className="max-h-[min(60vh,420px)] overflow-y-auto p-2">
+            <Command.List className="relative max-h-[min(60vh,420px)] overflow-y-auto p-2">
               <Command.Empty className="px-3 py-8 text-center text-sm text-fg-muted">No results.</Command.Empty>
               <Group heading="Actions">
                 <Item icon={<Plus />} onSelect={run(() => shell.setNewProjectOpen(true))} shortcut="N">New video</Item>

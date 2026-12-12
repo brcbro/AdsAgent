@@ -10,6 +10,7 @@
     "batch": "pnpm --filter @ai-ads/pipeline run batch-run trading-intro",
     "batch-run": "pnpm --filter @ai-ads/pipeline run batch-run",
     "avatars": "pnpm --filter @ai-ads/pipeline run avatars",
+    "twin": "pnpm --filter @ai-ads/pipeline run twin",
     "dashboard": "pnpm --filter @ai-ads/dashboard run start",
     "music-sync": "pnpm --filter @ai-ads/pipeline run music-sync",
     "factory": "pnpm --filter @ai-ads/pipeline run factory",

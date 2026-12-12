@@ -181,7 +181,7 @@ function ConversationList({ sessions, jobs, activeId, onNew, onOpenArchived, loa
         </div>
         <Button variant="secondary" className="w-full" onClick={onNew}><Plus /> New chat</Button>
       </div>
-      <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Chats">
+      <nav className="relative min-h-0 flex-1 overflow-y-auto p-2" aria-label="Chats">
         {loading && Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="mb-2 h-14" />)}
         {!loading && !filtered.length && <p className="px-3 py-8 text-center text-sm text-fg-muted">{q ? "No chats match." : "No chats yet."}</p>}
         <ul className="space-y-0.5">

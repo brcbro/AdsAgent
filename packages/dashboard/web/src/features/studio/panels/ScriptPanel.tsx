@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { Bot, Clock, History } from "lucide-react";
+import { Bot, Clock, Film, History, UserRound } from "lucide-react";
 import { cn, relativeTime, spokenSeconds, wordCount } from "@/lib/format";
 import { readScriptHistory } from "@/lib/prefs";
 import { Button } from "@/components/ui/button";
 import { Menu } from "@/components/ui/menu";
-import { Badge, Hint, Input, Label, Section } from "@/components/ui/primitives";
+import { Badge, Hint, Input, Label, Section, Segmented } from "@/components/ui/primitives";
+import type { VideoFormat } from "@/lib/types";
 import { Tip } from "@/components/ui/tooltip";
 import { useStudio } from "../studio-context";
 import { HookSection, keepHook, useHookParts } from "./HookSection";
+import { StrategySection } from "./StrategySection";
 
 const TARGET = { min: 20, max: 30 };
 
@@ -32,13 +34,19 @@ export function ScriptPanel() {
 
   const seconds = spokenSeconds(script, d.outputSpeed ?? 1);
   const inRange = seconds >= TARGET.min && seconds <= TARGET.max;
-  const hasPresenter = !!d.avatar?.heygenAvatarId;
+  const voiceover = d.videoFormat === "broll_voiceover";
+  const hasPresenter = !voiceover && !!d.avatar?.heygenAvatarId;
+  const showHooks = hasPresenter || voiceover;
   const [parts, setParts] = useHookParts(script, d.hookDe, (s, hookDe) => draft.update({ scriptDe: s, hookDe }));
   // Avatar videos always keep the presenter for the hook only, then B-roll for the body.
   useEffect(() => {
-    if (hasPresenter && (d.avatarUntil !== "hook" || d.fullAvatar)) draft.update({ avatarUntil: "hook", fullAvatar: false });
+    if (showHooks && (d.avatarUntil !== "hook" || d.fullAvatar)) draft.update({ avatarUntil: "hook", fullAvatar: false });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasPresenter, d.avatarUntil, d.fullAvatar]);
+  }, [showHooks, d.avatarUntil, d.fullAvatar]);
+  const strategy = d.creativeStrategy;
+  const strategyBrief = strategy?.concept?.trim()
+    ? `\n\nKreative Strategie / Konzept: ${strategy.concept.trim()}${strategy.client ? `\nKunde: ${strategy.client}` : ""}${strategy.audience ? `\nZielgruppe: ${strategy.audience}` : ""}${strategy.tone ? `\nTon: ${strategy.tone}` : ""}`
+    : "";
   // Structure is a read-only check of exactly what the Hook and B-roll section will produce.
   const segments = script.trim()
     ? [
@@ -54,7 +62,25 @@ export function ScriptPanel() {
           <Label htmlFor="project-title">Name</Label>
           <Input id="project-title" value={d.title} onChange={(e) => draft.update({ title: e.target.value })} placeholder="Untitled video" />
         </div>
+        <div>
+          <div className="mb-1.5 text-sm font-medium text-fg">Video format</div>
+          <Segmented<VideoFormat>
+            label="Video format"
+            className="w-full"
+            value={d.videoFormat ?? "avatar_broll"}
+            onChange={(videoFormat) => draft.update({ videoFormat })}
+            options={[
+              { value: "avatar_broll", label: <><UserRound /> Avatar + B-roll</>, title: "Presenter for the hook, then B-roll" },
+              { value: "broll_voiceover", label: <><Film /> B-roll + voiceover</>, title: "No presenter: B-roll the whole way with an ElevenLabs voice" },
+            ]}
+          />
+          <Hint>{voiceover
+            ? "No presenter: B-roll from the first second, with the ElevenLabs voice reading the script."
+            : "The HeyGen presenter says the hook on screen, then B-roll plays under the same voice."}</Hint>
+        </div>
       </Section>
+
+      <StrategySection />
 
       <Section
         title="German script"
@@ -105,11 +131,22 @@ export function ScriptPanel() {
         </div>
       </Section>
 
-      {hasPresenter && <HookSection parts={parts} onChange={setParts} speed={d.outputSpeed ?? 1} />}
+      {showHooks && (
+        <HookSection
+          parts={parts}
+          onChange={setParts}
+          speed={d.outputSpeed ?? 1}
+          voiceover={voiceover}
+          isVariant={!!project.variantOf}
+          variants={d.hookVariants ?? []}
+          onVariantsChange={(hookVariants) => draft.update({ hookVariants })}
+        />
+      )}
 
       {segments.length > 0 && (
         <Section title="Structure" description={hasPresenter
           ? "Check before rendering: the hook is said on screen by the presenter, the body plays over B-roll."
+          : voiceover ? "Check before rendering: the whole video plays over B-roll with the voiceover."
           : "Check before rendering: the hook is the first sentence, the body is everything after it."}>
           <ol className="space-y-2">
             {segments.map((s) => (
@@ -131,7 +168,7 @@ export function ScriptPanel() {
         <Button
           variant="secondary"
           className="w-full"
-          onClick={() => navigate(`/agent?brief=${encodeURIComponent(`Bitte verbessere dieses Skript für eine ${TARGET.min}–${TARGET.max}-sekündige Meta-Videoanzeige:\n\n${script}`)}`)}
+          onClick={() => navigate(`/agent?brief=${encodeURIComponent(`Bitte verbessere dieses Skript für eine ${TARGET.min}–${TARGET.max}-sekündige Meta-Videoanzeige:\n\n${script}${strategyBrief}`)}`)}
         >
           <Bot /> Improve with the Agent
         </Button>

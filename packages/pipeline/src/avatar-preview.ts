@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { adDir, agentClipPath, type ProjectMetadata } from "@ai-ads/core";
-import { generateAvatarClip, getAvatarLook } from "./heygen.js";
-import { loadMetadata, runProduce, saveHeygenWords, saveMetadata, useAvatarVoice } from "./produce.js";
+import { generateAvatarClip, getAvatarLook, resolveLook } from "./heygen.js";
+import { avatarRenderOptions, loadMetadata, runProduce, saveHeygenWords, saveMetadata, useAvatarVoice } from "./produce.js";
 import { config } from "./config.js";
 import { assertScriptCompliant } from "./compliance.js";
+import { avatarAllowed } from "./avatar-catalog.js";
 
 /**
  * Agent production: HeyGen generates the presenter and the audio (its ElevenLabs V4 engine, the avatar's own voice),
@@ -13,6 +14,9 @@ import { assertScriptCompliant } from "./compliance.js";
 export async function runAvatarPreview(id: string, onStage: (stage: "voice" | "avatar" | "render", detail?: string) => void): Promise<void> {
   const meta = loadMetadata(id);
   if (!meta?.avatar.heygenAvatarId) throw new Error("Select a HeyGen presenter before production");
+  if (!avatarAllowed(meta.avatar.heygenAvatarId, meta.avatar.ownership)) {
+    throw new Error(`Presenter ${meta.avatar.name ?? meta.avatar.heygenAvatarId} is not on the approved shortlist. Choose a shortlisted presenter.`);
+  }
   assertScriptCompliant(meta.scriptDe);
   // Validate the live look before spending HeyGen credits.
   const look = await getAvatarLook(meta.avatar.heygenAvatarId);
@@ -25,7 +29,9 @@ export async function runAvatarPreview(id: string, onStage: (stage: "voice" | "a
   const savedWords = fs.existsSync(wordsFile) ? JSON.parse(fs.readFileSync(wordsFile, "utf8")) : undefined;
   // A completed clip for this exact script, voice, voice model, presenter and format is reused. Interrupted HeyGen requests resume from their own checkpoint.
   const reusable = fs.existsSync(source) && savedWords?.scriptDe === meta.scriptDe && savedWords?.voiceId === meta.avatar.voiceId
-    && savedWords?.voiceModel === config.heygenVoiceModel() && sameAvatarClip(clipIdentity(savedWords, `${source}.heygen.json`), meta);
+    && savedWords?.voiceModel === config.heygenVoiceModel() && sameAvatarClip(clipIdentity(savedWords, `${source}.heygen.json`), meta)
+    // Engine, blinking and motion: clips from before these settings carry none, which means Avatar IV, no extras.
+    && JSON.stringify(savedWords?.look ?? {}) === JSON.stringify(resolveLook(avatarRenderOptions(meta)).key);
   if (!reusable) {
     onStage("avatar", `Submitting or resuming HeyGen v3 presenter${meta.avatar.voiceName ? ` with voice "${meta.avatar.voiceName}"` : ""} (ElevenLabs ${config.heygenVoiceModel()})`);
     let previous = "";
@@ -33,6 +39,7 @@ export async function runAvatarPreview(id: string, onStage: (stage: "voice" | "a
       avatarId: meta.avatar.heygenAvatarId, voiceId: meta.avatar.voiceId, gender: meta.avatar.gender,
       voiceModel: config.heygenVoiceModel(),
       portrait: meta.aspectRatio === "9:16",
+      ...avatarRenderOptions(meta),
       onStatus: status => { if (status !== previous) { previous = status; onStage("avatar", `HeyGen: ${status}`); } },
     });
     saveHeygenWords(meta, durationMs, subtitlesPath);

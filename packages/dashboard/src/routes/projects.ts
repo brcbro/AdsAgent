@@ -2,9 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import type express from "express";
 import { cachedAvatars } from "../../../pipeline/src/avatar-catalog.js";
-import { ADS_DIR, CAPTION_PRESETS, DATA_DIR, DEFAULT_MUSIC, REPO_ROOT, SESSION_VIDEO_DIR, ProjectMetadata, savedAvatarClip } from "@ai-ads/core";
 import {
-  config, listProjects, listRenderVersions, loadMetadata, publishToVideoFolder, renderVersionFile, saveMetadata,
+  ADS_DIR, CAPTION_PRESETS, DATA_DIR, DEFAULT_MUSIC, MOTION_PRESETS, REPO_ROOT, SESSION_VIDEO_DIR, ProjectMetadata,
+  exportBaseName, isApproved, savedAvatarClip, savedSourceClip,
+} from "@ai-ads/core";
+import {
+  approvedExportName, config, listProjects, listRenderVersions, loadMetadata, publishApproved, publishToVideoFolder, renderVersionFile,
+  saveMetadata, withdrawApproved,
 } from "@ai-ads/pipeline";
 
 const DEFAULT_SCRIPT =
@@ -12,7 +16,7 @@ const DEFAULT_SCRIPT =
 
 export const PROJECT_ID = /^[A-Za-z0-9_-]+$/;
 /** Fields the pipeline owns; editor saves never overwrite them. */
-export const SERVER_FIELDS = ["status", "error", "outputFile", "createdAt"] as const;
+export const SERVER_FIELDS = ["status", "error", "outputFile", "createdAt", "approval", "renderedAt"] as const;
 
 /**
  * A client edit laid over the saved project: the URL decides the id and pipeline-owned fields keep
@@ -40,7 +44,7 @@ const SAFE_FILE = /^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)+$/;
 /** Published copy first, then legacy folders, then the render inside the project folder itself. */
 export function projectFile(id: string, file: string): string | null {
   if (!PROJECT_ID.test(id) || !SAFE_FILE.test(file)) return null;
-  if (file === "source.mp4") return savedAvatarClip(id) ?? null;
+  if (file === "source.mp4") return savedSourceClip(id, loadMetadata(id)?.videoFormat) ?? null;
   const flat = path.join(SESSION_VIDEO_DIR, `${id}.mp4`);
   if (file === "final.mp4" && fs.existsSync(flat)) return flat;
   for (const base of [
@@ -54,8 +58,12 @@ export function projectFile(id: string, file: string): string | null {
   return null;
 }
 
+function exportName(meta: ProjectMetadata): string {
+  return exportBaseName(meta, meta.variantOf ? loadMetadata(meta.variantOf) : null);
+}
+
 function withSourceClip(meta: ProjectMetadata) {
-  return { ...meta, hasSourceClip: !!savedAvatarClip(meta.id) };
+  return { ...meta, hasSourceClip: !!savedSourceClip(meta.id, meta.videoFormat), approved: isApproved(meta), exportName: exportName(meta) };
 }
 
 /** Project metadata, caption presets and model settings (no credentials). */
@@ -71,7 +79,7 @@ export function registerProjectRoutes(app: express.Express): void {
     const projects = ids
       .map((id) => {
         const meta = loadMetadata(id);
-        if (meta) return meta;
+        if (meta) return { ...meta, approved: isApproved(meta), exportName: exportName(meta) };
         const hasVideo = fs.existsSync(path.join(SESSION_VIDEO_DIR, `${id}.mp4`));
         if (hasVideo) {
           return {
@@ -110,6 +118,8 @@ export function registerProjectRoutes(app: express.Express): void {
       avatar: body.avatar ?? { heygenAvatarId: "", name: "" },
       music: { ...DEFAULT_MUSIC, ...(body.music ?? {}) },
       captions: body.captions ?? { presetId: "meta-clean", fontSize: 32 },
+      videoFormat: body.videoFormat,
+      creativeStrategy: body.creativeStrategy,
       status: "draft",
       createdAt: now,
       updatedAt: now,
@@ -210,14 +220,54 @@ export function registerProjectRoutes(app: express.Express): void {
     fs.copyFileSync(source, target);
     publishToVideoFolder(id, target);
 
-    const { scriptDe: _script, avatar: _avatar, title: _title, ...presentation } = version.settings;
+    const { scriptDe: _script, avatar: _avatar, title: _title, videoFormat: _format, hookVariants: _hooks, ...presentation } = version.settings;
     const restored = ProjectMetadata.safeParse({
+      // A restored render is a different video from the one approved: it needs its own approval.
       ...meta, ...presentation, status: "done", error: undefined, outputFile: target, updatedAt: new Date().toISOString(),
+      renderedAt: new Date().toISOString(),
     });
     if (!restored.success) return res.status(400).json({ error: "This version's settings are no longer valid" });
     saveMetadata(restored.data);
     res.json({ project: withSourceClip(restored.data), scriptChanged: (version.settings.scriptDe ?? "") !== meta.scriptDe });
   });
+
+  /**
+   * Release check: approve the current render, or ask for changes, with a name and a comment. There are no logins,
+   * so the name is what the reviewer types. Approving copies the video to video/approved/ under its export name.
+   */
+  app.post("/api/projects/:id/approval", (req, res) => {
+    const meta = loadMetadata(req.params.id);
+    if (!meta) return res.status(404).json({ error: "Project not found" });
+    const file = projectFile(meta.id, "final.mp4");
+    if (meta.status !== "done" || !file) return res.status(409).json({ error: "Render the video before reviewing it" });
+    // Renders from before approvals existed carry no render time: the video file's own time stands in for it.
+    meta.renderedAt ??= fs.statSync(file).mtime.toISOString();
+    const body = (req.body ?? {}) as { state?: unknown; by?: unknown; comment?: unknown };
+    if (body.state !== "approved" && body.state !== "changes_requested") return res.status(400).json({ error: "state must be approved or changes_requested" });
+    const by = typeof body.by === "string" ? body.by.trim().slice(0, 80) : "";
+    if (!by) return res.status(400).json({ error: "Enter the reviewer's name" });
+    const comment = typeof body.comment === "string" ? body.comment.trim().slice(0, 2000) : "";
+    if (body.state === "changes_requested" && !comment) return res.status(400).json({ error: "Say what should change" });
+    meta.approval = { state: body.state, by, ...(comment ? { comment } : {}), at: new Date().toISOString(), renderAt: meta.renderedAt! };
+    let exported: string | undefined;
+    // Only approved renders sit in video/approved/: asking for changes takes an earlier approved copy back out.
+    if (body.state === "approved") exported = path.relative(REPO_ROOT, publishApproved(meta.id, file, exportName(meta)));
+    else withdrawApproved(meta.id);
+    saveMetadata(meta);
+    res.json({ project: withSourceClip(meta), exported });
+  });
+
+  /** The approved video under its export name. Refused until the current render is approved. */
+  app.get("/api/projects/:id/export", (req, res) => {
+    const meta = loadMetadata(req.params.id);
+    if (!meta) return res.status(404).json({ error: "Project not found" });
+    if (!isApproved(meta)) return res.status(403).json({ error: "This render is not approved yet. Approve it before exporting." });
+    const file = projectFile(meta.id, "final.mp4");
+    if (!file) return res.status(404).json({ error: "The rendered video is missing" });
+    res.download(file, `${approvedExportName(meta.id) ?? exportName(meta)}.mp4`);
+  });
+
+  app.get("/api/motion-presets", (_req, res) => { res.json(MOTION_PRESETS); });
 
   app.get("/api/caption-presets", (_req, res) => {
     res.json(CAPTION_PRESETS);
@@ -251,7 +301,8 @@ export function registerProjectRoutes(app: express.Express): void {
   app.get("/api/projects/:id/caption-preview", (req, res) => {
     if (!PROJECT_ID.test(req.params.id)) return res.status(400).json({ error: "Invalid project id" });
     const dir = path.join(ADS_DIR, req.params.id);
-    const video = path.join(dir, "main.mp4");
+    // The saved source: the presenter clip, or the voiceover's black frame for "B-roll + voiceover".
+    const video = savedSourceClip(req.params.id, loadMetadata(req.params.id)?.videoFormat) ?? path.join(dir, "main.mp4");
     const props = path.join(dir, "out", "render.props.json");
     if (!fs.existsSync(video) || !fs.existsSync(props)) return res.status(404).json({ error: "The source video or caption timings are unavailable for this project." });
     try {
@@ -264,7 +315,7 @@ export function registerProjectRoutes(app: express.Express): void {
 
   app.get("/api/projects/:id/caption-preview/video", (req, res) => {
     if (!PROJECT_ID.test(req.params.id)) return res.status(400).end();
-    const video = path.join(ADS_DIR, req.params.id, "main.mp4");
+    const video = savedSourceClip(req.params.id, loadMetadata(req.params.id)?.videoFormat) ?? path.join(ADS_DIR, req.params.id, "main.mp4");
     if (!fs.existsSync(video)) return res.status(404).end();
     res.sendFile(video);
   });

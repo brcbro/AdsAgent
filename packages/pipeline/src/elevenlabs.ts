@@ -19,17 +19,23 @@ export interface TtsResult {
   timestampSource: "elevenlabs" | "estimated";
 }
 
-/** What a narration take depends on; a saved take is reused only when all four match. */
-export type NarrationRequest = { scriptDe: string; modelId: string; voiceId: string; languageCode: string };
+/** What a narration take depends on; a saved take is reused only when all of it matches. */
+export type NarrationRequest = { scriptDe: string; modelId: string; voiceId: string; languageCode: string;
+  /** "<dictionary id>:<version id>" when a pronunciation dictionary is used. */
+  dictionary?: string };
 
-export function narrationRequest(scriptDe: string): NarrationRequest {
-  return { scriptDe, modelId: config.elevenLabsModel(), voiceId: config.elevenLabsVoiceId(), languageCode: config.elevenLabsLanguage() };
+/** The voice is the project's own ElevenLabs voice when it has one, otherwise ELEVENLABS_VOICE_ID. */
+export function narrationRequest(scriptDe: string, voiceId?: string): NarrationRequest {
+  const dictionary = config.elevenLabsDictionary();
+  return { scriptDe, modelId: config.elevenLabsModel(), voiceId: voiceId || config.elevenLabsVoiceId(), languageCode: config.elevenLabsLanguage(),
+    ...(dictionary ? { dictionary: `${dictionary.id}:${dictionary.versionId ?? ""}` } : {}) };
 }
 
-export function voiceMatchesRequest(saved: { scriptDe?: string; modelId?: string; voiceId?: string; languageCode?: string },
+export function voiceMatchesRequest(saved: { scriptDe?: string; modelId?: string; voiceId?: string; languageCode?: string; dictionary?: string },
   request: NarrationRequest): boolean {
   return saved.scriptDe === request.scriptDe && saved.modelId === request.modelId &&
-    saved.voiceId === request.voiceId && saved.languageCode === request.languageCode;
+    saved.voiceId === request.voiceId && saved.languageCode === request.languageCode &&
+    (saved.dictionary ?? "") === (request.dictionary ?? "");
 }
 
 export function ttsPathFor(audioPath: string): string {
@@ -70,9 +76,10 @@ export function loadReusableNarration(audioPath: string, request: NarrationReque
 
 // Audio first, avatar second: HeyGen is driven by this audio, so the German
 // voice is always ElevenLabs and the avatar length always matches the audio.
-export async function synthesize(text: string, outPath: string): Promise<TtsResult> {
+export async function synthesize(text: string, outPath: string, voiceOverride?: string): Promise<TtsResult> {
   const apiKey = config.elevenLabsApiKey();
-  const voiceId = config.elevenLabsVoiceId();
+  const voiceId = voiceOverride || config.elevenLabsVoiceId();
+  const dictionary = config.elevenLabsDictionary();
   const modelId = config.elevenLabsModel();
   const languageCode = config.elevenLabsLanguage();
   const spoken = toSpokenGerman(text);
@@ -80,13 +87,17 @@ export async function synthesize(text: string, outPath: string): Promise<TtsResu
   if (spoken.length > maxChars) {
     throw new Error(`Narration is ${spoken.length} characters; the limit per request is ${maxChars} (ELEVENLABS_MAX_CHARS). Shorten the script or raise the limit.`);
   }
-  const requestBody = JSON.stringify({ text: spoken, model_id: modelId, language_code: languageCode });
+  // A pronunciation dictionary (brand names, English words) applies its phoneme rules on v4, v4_turbo, v3 and flash_v2.
+  const requestBody = JSON.stringify({ text: spoken, model_id: modelId, language_code: languageCode,
+    ...(dictionary ? { pronunciation_dictionary_locators: [{ pronunciation_dictionary_id: dictionary.id,
+      ...(dictionary.versionId ? { version_id: dictionary.versionId } : {}) }] } : {}) });
   const timingsPath = ttsPathFor(outPath);
   // Old timings must never sit next to new audio, even if this request fails half-way.
   if (fs.existsSync(timingsPath)) fs.unlinkSync(timingsPath);
   const persist = (result: TtsResult): TtsResult => {
     fs.writeFileSync(timingsPath, JSON.stringify({
-      scriptDe: text, voiceId, modelId, languageCode, ...result,
+      scriptDe: text, voiceId, modelId, languageCode,
+      ...(dictionary ? { dictionary: `${dictionary.id}:${dictionary.versionId ?? ""}` } : {}), ...result,
     }, null, 2));
     return result;
   };

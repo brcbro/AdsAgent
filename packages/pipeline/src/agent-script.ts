@@ -38,7 +38,7 @@ Aim for ${job.targetSeconds} seconds: approximately ${budget} characters, betwee
 ${winningPatternsInstruction(kb)}Use natural German, spell numbers out for speech, and never invent testimonials, statistics, product capabilities or guaranteed investment results.
 For a question or an underspecified brief, action=chat: answer helpfully or ask ONE concise question; scriptDe must be empty.
 Your reply should use the user's conversational language. Only the spoken script must be German.
-visualPlan contains 3–6 short descriptions for shots from the available categories Trading, Lifestyle, Deep Work and Community.
+visualPlan contains 3–6 short descriptions for shots from the available categories Trading, Lifestyle, Deep Work, Community, Business, Office, Family, Daily Life and Health; pick the ones that fit the product and audience (a health or family brand gets no trading footage).
 Production mode for this request is ${job.productionMode === "heygen" ? `HeyGen v3 presenter (${job.avatarName || job.avatarId}), driven by ElevenLabs German narration, with B-roll, captions and music` : "local preview with ElevenLabs German narration, a waveform intro, B-roll, captions and music"}.
 The user chooses Local preview or HeyGen avatar and a presenter in the composer. Respect that selection; never claim to change it through chat. No social publishing tool is available.
 To review a script first, the user turns off "Auto-produce video" before "Send", edits the resulting German script and clicks "Approve & produce". Completed videos open with "Open in Studio". Do not invent other controls or claim to change settings through chat.

@@ -3,7 +3,8 @@ import type express from "express";
 import { getAvatarLook, getVoice, listVoices, type HeyGenAvatar, type HeyGenVoice } from "../../../pipeline/src/heygen.js";
 import { config } from "../../../pipeline/src/config.js";
 import {
-  PRIVATE_AVATAR_CATALOG, cachedPrivateAvatars, cachedPublicAvatars, refreshAvatarCatalog, refreshPrivateAvatarCatalog,
+  PRIVATE_AVATAR_CATALOG, cachedPrivateAvatars, cachedPublicAvatars, readShortlist, refreshAvatarCatalog, refreshPrivateAvatarCatalog,
+  writeShortlist,
 } from "../../../pipeline/src/avatar-catalog.js";
 import { asyncHandler, rejectCrossSite } from "../http.js";
 
@@ -57,7 +58,13 @@ export function registerAvatarRoutes(app: express.Express): void {
           return res.status(502).json({ error: (e as Error).message });
         }
       }
-    } else avatars = cachedPublicAvatars();
+    } else {
+      avatars = cachedPublicAvatars();
+      // With a shortlist only its looks can be picked; ?all=1 shows the whole library for editing the shortlist.
+      const shortlist = readShortlist().avatarIds;
+      if (shortlist.length && req.query.all !== "1") avatars = avatars.filter((a) => shortlist.includes(a.avatar_id));
+    }
+    if (req.query.engine === "avatar_v") avatars = avatars.filter((a) => a.supported_api_engines?.includes("avatar_v"));
     const q = String(req.query.q ?? "").toLowerCase().trim();
     if (req.query.portrait === "1") {
       avatars = avatars.filter((a) => `${a.preview_image_url ?? ""}${a.preview_video_url ?? ""}`.includes("preview_talk"));
@@ -74,6 +81,16 @@ export function registerAvatarRoutes(app: express.Express): void {
     const { slice, ...meta } = page(avatars, req);
     res.json({ avatars: slice, ownership, ...meta });
   }));
+
+  /** The approved stock looks. Empty means no restriction. */
+  app.get("/api/avatars/shortlist", (_req, res) => { res.json(readShortlist()); });
+  app.put("/api/avatars/shortlist", rejectCrossSite, (req, res) => {
+    const ids = (req.body as { avatarIds?: unknown })?.avatarIds;
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !/^[A-Za-z0-9_.-]{1,120}$/.test(id))) {
+      return res.status(400).json({ error: "avatarIds must be a list of avatar IDs" });
+    }
+    res.json(writeShortlist(ids as string[]));
+  });
 
   app.get("/api/avatars/count", (_req, res) => {
     res.json({ total: cachedPublicAvatars().length, private: cachedPrivateAvatars().length, source: "heygen-public-library" });
