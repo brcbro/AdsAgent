@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import type express from "express";
 import { cachedAvatars } from "../../../pipeline/src/avatar-catalog.js";
@@ -62,6 +63,44 @@ function exportName(meta: ProjectMetadata): string {
   return exportBaseName(meta, meta.variantOf ? loadMetadata(meta.variantOf) : null);
 }
 
+/**
+ * A finished video in the session folder without a project folder (its project was removed, or it was copied in).
+ * It is listed and opens like a finished project, dated by the video file. The first edit saves it as a real project.
+ */
+export function videoOnlyProject(id: string): ProjectMetadata | null {
+  if (!PROJECT_ID.test(id)) return null;
+  const file = path.join(SESSION_VIDEO_DIR, `${id}.mp4`);
+  if (!fs.existsSync(file)) return null;
+  const at = fs.statSync(file).mtime.toISOString();
+  const parsed = ProjectMetadata.safeParse({
+    id, title: id, scriptDe: DEFAULT_SCRIPT, introMs: 7000, avatarZoom: 1, aspectRatio: videoAspect(file, at),
+    avatar: { heygenAvatarId: "", name: "" }, music: { ...DEFAULT_MUSIC },
+    status: "done", outputFile: file, createdAt: at, updatedAt: at, renderedAt: at,
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+const aspectCache = new Map<string, { at: string; aspect: "9:16" | "16:9" }>();
+/** 9:16 or 16:9 from the video's own size (read once per file version); 16:9 when it cannot be read. */
+function videoAspect(file: string, at: string): "9:16" | "16:9" {
+  const hit = aspectCache.get(file);
+  if (hit?.at === at) return hit.aspect;
+  let aspect: "9:16" | "16:9" = "16:9";
+  try {
+    const out = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file],
+      { timeout: 10_000, windowsHide: true }).toString().trim();
+    const [w, h] = out.split(",").map(Number);
+    if (w && h && h > w) aspect = "9:16";
+  } catch { /* unreadable: keep 16:9 */ }
+  aspectCache.set(file, { at, aspect });
+  return aspect;
+}
+
+/** The saved project, or a video-only one (see videoOnlyProject). */
+function projectOrVideo(id: string): ProjectMetadata | null {
+  return loadMetadata(id) ?? videoOnlyProject(id);
+}
+
 function withSourceClip(meta: ProjectMetadata) {
   return { ...meta, hasSourceClip: !!savedSourceClip(meta.id, meta.videoFormat), approved: isApproved(meta), exportName: exportName(meta) };
 }
@@ -78,23 +117,9 @@ export function registerProjectRoutes(app: express.Express): void {
     const ids = listProjects();
     const projects = ids
       .map((id) => {
-        const meta = loadMetadata(id);
-        if (meta) return { ...meta, approved: isApproved(meta), exportName: exportName(meta) };
-        const hasVideo = fs.existsSync(path.join(SESSION_VIDEO_DIR, `${id}.mp4`));
-        if (hasVideo) {
-          return {
-            id,
-            title: id,
-            scriptDe: DEFAULT_SCRIPT,
-            introMs: 7000,
-            avatarZoom: 1,
-            avatar: { heygenAvatarId: "", name: "" },
-            status: "done" as const,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
-        }
-        return null;
+        // Dated by the file, so a video-only project no longer jumps to the top as "just now" on every refresh.
+        const meta = projectOrVideo(id);
+        return meta ? { ...meta, approved: isApproved(meta), exportName: exportName(meta) } : null;
       })
       .filter(Boolean);
     projects.sort((a, b) => (b!.updatedAt ?? "").localeCompare(a!.updatedAt ?? ""));
@@ -130,7 +155,7 @@ export function registerProjectRoutes(app: express.Express): void {
   });
 
   app.get("/api/projects/:id", (req, res) => {
-    const meta = loadMetadata(req.params.id);
+    const meta = projectOrVideo(req.params.id);
     if (!meta) return res.status(404).json({ error: "Not found" });
     res.json(withSourceClip(meta));
   });
@@ -140,7 +165,8 @@ export function registerProjectRoutes(app: express.Express): void {
   app.put("/api/projects/:id/metadata", (req, res) => {
     const id = req.params.id;
     if (!PROJECT_ID.test(id)) return res.status(400).json({ error: "Invalid project id" });
-    const existing = loadMetadata(id);
+    // Editing a video-only project saves it as a real project.
+    const existing = projectOrVideo(id);
     if (!existing) return res.status(404).json({ error: "Project not found" });
     const merged = mergeClientMetadata(existing, req.body, id);
     const result = ProjectMetadata.safeParse(merged);
@@ -236,7 +262,7 @@ export function registerProjectRoutes(app: express.Express): void {
    * so the name is what the reviewer types. Approving copies the video to video/approved/ under its export name.
    */
   app.post("/api/projects/:id/approval", (req, res) => {
-    const meta = loadMetadata(req.params.id);
+    const meta = projectOrVideo(req.params.id);
     if (!meta) return res.status(404).json({ error: "Project not found" });
     const file = projectFile(meta.id, "final.mp4");
     if (meta.status !== "done" || !file) return res.status(409).json({ error: "Render the video before reviewing it" });
@@ -259,7 +285,7 @@ export function registerProjectRoutes(app: express.Express): void {
 
   /** The approved video under its export name. Refused until the current render is approved. */
   app.get("/api/projects/:id/export", (req, res) => {
-    const meta = loadMetadata(req.params.id);
+    const meta = projectOrVideo(req.params.id);
     if (!meta) return res.status(404).json({ error: "Project not found" });
     if (!isApproved(meta)) return res.status(403).json({ error: "This render is not approved yet. Approve it before exporting." });
     const file = projectFile(meta.id, "final.mp4");
