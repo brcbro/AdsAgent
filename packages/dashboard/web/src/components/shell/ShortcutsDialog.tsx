@@ -17,6 +17,8 @@ export const SHORTCUTS: Array<{ group: string; items: Array<{ keys: string[]; la
   {
     group: "Studio",
     items: [
+      { keys: [mod, "Z"], label: "Undo" },
+      { keys: [mod, "Shift", "Z"], label: "Redo" },
       { keys: [mod, "S"], label: "Save now" },
       { keys: [mod, "Enter"], label: "Run the primary render action" },
       { keys: ["["], label: "Toggle project sidebar" },

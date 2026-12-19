@@ -191,7 +191,8 @@ function ProjectRow({ project, active }: { project: Project; active: boolean }) 
 
   const items: MenuEntry[] = [
     { label: "Rename", icon: <Pencil />, onSelect: () => setRenaming(true), disabled: busy, keepFocus: true },
-    { label: "Duplicate", icon: <Copy />, onSelect: duplicate },
+    // A copy carries settings only; an imported ad's footage would be missing. New versions come from "Try a new hook".
+    { label: "Duplicate", icon: <Copy />, onSelect: duplicate, disabled: !!project.imported, description: project.imported ? "For an imported ad, use Try a new hook in the Script tab" : undefined },
     { label: "Copy project ID", icon: <Hash />, onSelect: async () => { if (await copyText(project.id)) toast.success("Project ID copied"); } },
     ...(project.status === "done" && project.approved ? [{
       label: "Download MP4", icon: <Download />, onSelect: () => {

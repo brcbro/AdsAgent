@@ -1,3 +1,4 @@
+import { ASPECT_OPTIONS } from "@/features/studio/aspects";
 import { CheckCircle2, Monitor, Moon, Sun, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { usePrefs, type ThemePref } from "@/lib/prefs";
@@ -74,7 +75,7 @@ export default function SettingsPage() {
           <div>
             <Label>Format</Label>
             <Segmented<AspectRatio> label="Default format" value={prefs.defaultAspectRatio} onChange={(v) => setPrefs({ defaultAspectRatio: v })}
-              options={[{ value: "9:16", label: "Vertical 9:16" }, { value: "16:9", label: "Horizontal 16:9" }]} />
+              options={ASPECT_OPTIONS} />
           </div>
           <div className="max-w-sm">
             <Label htmlFor="default-preset">Caption style</Label>

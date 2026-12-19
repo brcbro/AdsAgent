@@ -7,6 +7,7 @@ import { keys, useBroll, useRenderStatus, useStudioConfig } from "@/lib/queries"
 import type { Project } from "@/lib/types";
 import { useConfirm } from "@/components/ui/dialog";
 import type { DraftApi } from "./useProjectDraft";
+import { losesPresenter } from "./renderChanges";
 
 export type RenderAction = "avatar" | "variants" | "apply";
 type ActionCopy = { label: string; short: string; description: string };
@@ -57,6 +58,7 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
   const sourceFitsFormat = !!project?.hasSourceClip && (project.videoFormat ?? "avatar_broll") === (d?.videoFormat ?? "avatar_broll");
 
   const create = !project ? "Select a project"
+    : project.imported ? "This is an imported video: there is no presenter or voice to create"
     : draft.busy ? "This project is rendering"
     : otherRender ? "Another video is rendering — wait for it to finish"
     : !voiceover && !hasAvatar ? "Choose a HeyGen avatar first"
@@ -83,7 +85,15 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
 
   async function confirmSpend(action: RenderAction): Promise<boolean> {
     const prefs = getPrefs();
-    if (action === "apply") return true;
+    if (action === "apply") {
+      if (!losesPresenter(project, draft.draft)) return true;
+      return confirm({
+        title: "Remove the presenter?",
+        confirmLabel: "Remove presenter",
+        tone: "danger",
+        description: "The current video shows a presenter. The format is now \"B-roll + voiceover\", so this render replaces the presenter with B-roll and keeps the voice. The current video stays under Versions if it was saved there.",
+      });
+    }
     // Several paid renders at once are always confirmed, whatever the preference.
     if (action === "variants") {
       return confirm({
@@ -98,19 +108,21 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
         ),
       });
     }
-    if (!prefs.confirmSpend) return true;
+    if (!prefs.confirmSpend && !d?.edit && !d?.captionText) return true;
+    const cutsNote = d?.edit ? "You edited the cuts by hand. They are kept only if the new voice has the same length; otherwise they are planned again. " : null;
+    const captionNote = d?.captionText ? "Your caption corrections belong to the current voice and are dropped when the voice changes. " : null;
     if (voiceover) {
       return confirm({
         title: "Create voiceover video?",
         confirmLabel: "Create voiceover video",
-        description: <>ElevenLabs reads your script over B-roll; there is no presenter. <strong className="font-semibold text-fg">This uses ElevenLabs credits</strong> unless the same script was voiced before. Usually 1–2 minutes.</>,
+        description: <>{cutsNote}{captionNote}ElevenLabs reads your script over B-roll; there is no presenter. <strong className="font-semibold text-fg">This uses ElevenLabs credits</strong> unless the same script was voiced before. Usually 1–2 minutes.</>,
       });
     }
     return confirm({
       title: "Create avatar video?",
       confirmLabel: "Create avatar video",
       description: (
-        <>HeyGen generates the presenter and the audio, speaking your script in <strong className="font-semibold text-fg">{d?.avatar?.voiceName ? `the voice ${d.avatar.voiceName}` : "the avatar's own voice"}</strong> with ElevenLabs V4. <strong className="font-semibold text-fg">This uses paid HeyGen credits.</strong> Rendering usually takes 2–5 minutes.</>
+        <>{cutsNote}{captionNote}HeyGen generates the presenter and the audio, speaking your script in <strong className="font-semibold text-fg">{d?.avatar?.voiceName ? `the voice ${d.avatar.voiceName}` : "the avatar's own voice"}</strong> with ElevenLabs V4. <strong className="font-semibold text-fg">This uses paid HeyGen credits.</strong> Rendering usually takes 2–5 minutes.</>
       ),
     });
   }

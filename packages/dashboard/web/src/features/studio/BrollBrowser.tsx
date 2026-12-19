@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { SafeImage } from "@/components/ui/safe-image";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Ban, ChevronLeft, ChevronRight, Clapperboard, FolderOpen, Pin, PinOff } from "lucide-react";
@@ -75,9 +76,14 @@ function setClipState(choices: ClipChoices, file: string, next: ClipState) {
 }
 
 /** Searchable B-roll grid with hover-to-play cards and a full preview dialog. */
-export function BrollBrowser({ compact, choices }: { compact?: boolean; choices?: ClipChoices }) {
+export function BrollBrowser({ compact, choices, onPick }: {
+  compact?: boolean; choices?: ClipChoices;
+  /** Choosing mode: clicking a clip hands it over instead of opening its details. */
+  onPick?: (clip: BrollClip) => void;
+}) {
   const broll = useBroll();
-  const clips = broll.data ?? [];
+  // Clips still waiting for the classifier move to another folder soon, so they cannot be chosen yet.
+  const clips = useMemo(() => (onPick ? (broll.data ?? []).filter((c) => !c.pending) : broll.data ?? []), [broll.data, !!onPick]);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("");
   // Track the open clip by file, not by position: confirming a category or a catalog poll can reorder the list.
@@ -148,13 +154,13 @@ export function BrollBrowser({ compact, choices }: { compact?: boolean; choices?
         </div>
       </div>
       <p className="text-xs text-fg-muted" aria-live="polite">
-        {filtered.length} clips · hover to play{choices ? ", pin to always use, exclude to never use" : ", click for details"}
+        {filtered.length} clips · hover to play{choices ? ", pin to always use, exclude to never use" : onPick ? ", click to use" : ", click for details"}
       </p>
       {filtered.length ? (
         <ul className={cn("grid gap-2", compact ? "grid-cols-2" : "grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3")}>
           {filtered.map((clip) => (
             <li key={clip.file} className="[content-visibility:auto] [contain-intrinsic-size:auto_160px]">
-              <ClipCard clip={clip} choices={choices} onOpen={() => setOpenFile(clip.file)} options={options} review={review} />
+              <ClipCard clip={clip} choices={choices} picking={!!onPick} onOpen={() => (onPick ? onPick(clip) : setOpenFile(clip.file))} options={options} review={review} />
             </li>
           ))}
         </ul>
@@ -182,7 +188,7 @@ function CategorySelect({ clip, options, review, className, id }: { clip: BrollC
   );
 }
 
-function ClipCard({ clip, onOpen, choices, options, review }: { clip: BrollClip; onOpen: () => void; choices?: ClipChoices; options: string[]; review: Review }) {
+function ClipCard({ clip, onOpen, picking, choices, options, review }: { clip: BrollClip; onOpen: () => void; picking?: boolean; choices?: ClipChoices; options: string[]; review: Review }) {
   const video = useRef<HTMLVideoElement>(null);
   const [hover, setHover] = useState(false);
   const title = clipTitle(clip.name);
@@ -205,12 +211,11 @@ function ClipCard({ clip, onOpen, choices, options, review }: { clip: BrollClip;
         onFocus={() => setHover(true)}
         onBlur={() => setHover(false)}
         className="block w-full text-left"
-        aria-label={`Preview ${title}${state ? ` (${state})` : ""}`}
+        aria-label={`${picking ? "Use" : "Preview"} ${title}${state ? ` (${state})` : ""}`}
       >
         <div className={cn("relative aspect-video overflow-hidden bg-stage", state === "excluded" && "opacity-40 grayscale")}>
-          {clip.previewUrl
-            ? <img src={clip.previewUrl} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-            : <Clapperboard className="m-auto size-5 text-white/40" />}
+          <SafeImage src={clip.previewUrl ?? undefined} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            fallback={<Clapperboard className="m-auto size-5 text-white/40" />} />
           {hover && clip.clipUrl && state !== "excluded" && (
             <video ref={video} src={clip.clipUrl} autoPlay muted loop playsInline className="absolute inset-0 size-full object-cover animate-fade-in" aria-hidden />
           )}

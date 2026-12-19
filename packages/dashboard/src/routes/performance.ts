@@ -13,6 +13,7 @@ import { suggestPerformanceScripts } from "../../../pipeline/src/performance-scr
 import { askPerformance } from "../../../pipeline/src/performance-ask.js";
 import { asyncHandler, rejectCrossSite } from "../http.js";
 import { llmConfigured, teardownDeps } from "../teardown-deps.js";
+import type { MetaVideoLookup } from "./imports.js";
 import { PROJECT_ID } from "./projects.js";
 
 export interface LeaderboardRow extends AdScore {
@@ -55,7 +56,7 @@ function countTeardowns(store: PerformanceStore) {
 }
 
 /** Ad performance: CSV inbox + Meta Marketing API sync (manual and nightly), leaderboard, manual project links, teardowns and the patterns KB. */
-export function registerPerformanceRoutes(app: express.Express): { close: () => void } {
+export function registerPerformanceRoutes(app: express.Express): { close: () => void; metaVideo: MetaVideoLookup } {
   const store = new PerformanceStore();
   // Meta connections are read on every sync, so one added in the dashboard is picked up without a restart.
   const connections = () => metaConnections(store);
@@ -387,5 +388,22 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
     }
   });
 
-  return { close: () => { nightly.stop(); store.close(); } };
+  /** The ad's video from whichever connected business can read it. */
+  const metaVideo: MetaVideoLookup = async (adId) => {
+    const ad = store.ad(adId);
+    if (!ad || ad.platform !== "meta") throw Object.assign(new Error("Ad not found"), { status: 404 });
+    const adapters = metaAdapters(store);
+    if (!adapters.length) throw Object.assign(new Error("Connect Meta on the Performance page first"), { status: 409 });
+    let failure: unknown;
+    for (const adapter of adapters) {
+      try {
+        const url = await adapter.fetchCreativeVideoUrl(adId);
+        if (url) return { name: ad.name, url };
+      } catch (err) { failure = err; }
+    }
+    if (failure) throw Object.assign(new Error(failure instanceof Error ? failure.message : String(failure)), { status: 424 });
+    return { name: ad.name, url: null };
+  };
+
+  return { metaVideo, close: () => { nightly.stop(); store.close(); } };
 }

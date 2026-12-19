@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { CutEdit } from "./cuts.js";
+import { ASPECTS } from "./overlayModel.js";
+import { Overlay } from "./overlays.js";
+import { WordTimestamp } from "./schema.js";
 
 export const MusicConfig = z.object({
   enabled: z.boolean().default(true),
@@ -120,6 +124,18 @@ export const CreativeStrategy = z.object({
 });
 export type CreativeStrategy = z.infer<typeof CreativeStrategy>;
 
+/** One piece of an imported video: part of its own original ("self") or of a clip added to it ("clip:<id>"). */
+export const SequencePiece = z.object({
+  source: z.string().regex(/^(self|clip:[A-Za-z0-9_-]{1,60})$/),
+  inMs: z.number().min(0).max(3_600_000),
+  outMs: z.number().min(0).max(3_600_000),
+  /** Shown in the editor ("New hook", the clip's file name). */
+  label: z.string().max(120).optional(),
+  /** Length of the whole source, so the editor can limit the times. */
+  sourceMs: z.number().optional(),
+});
+export type SequencePiece = z.infer<typeof SequencePiece>;
+
 /** At most this many hooks per script (the main hook plus alternatives). */
 export const MAX_HOOKS = 5;
 
@@ -150,7 +166,7 @@ export const ProjectMetadata = z.object({
   videoFormat: VideoFormat.optional(),
   creativeStrategy: CreativeStrategy.optional(),
   avatarZoom: z.number().min(1).max(2.5).default(1),
-  aspectRatio: z.enum(["9:16", "16:9"]).default("16:9"),
+  aspectRatio: z.enum(ASPECTS).default("16:9"),
   /** Baked into final MP4 via ffmpeg (e.g. 1.2 = 20% faster). */
   outputSpeed: z.number().min(0.5).max(2).default(1),
   /** When true, entire video stays on talking-head avatar (no B-roll cuts). */
@@ -174,6 +190,28 @@ export const ProjectMetadata = z.object({
   brollPinned: z.array(z.string()).optional(),
   /** Catalog clip files never used for this project. */
   brollExcluded: z.array(z.string()).optional(),
+  /** A finished video brought in from outside: its footage is the source clip, and nothing is generated for it. */
+  imported: z.object({
+    from: z.enum(["file", "meta"]),
+    /** File name or ad name. */
+    name: z.string().optional(),
+    /** The Meta ad it came from ("meta:<id>"). */
+    adId: z.string().optional(),
+    width: z.number(),
+    height: z.number(),
+  }).optional(),
+  /** Imported videos only: the pieces the video is joined from, in order. Unset: the whole original. */
+  sequence: z.array(SequencePiece).min(1).max(20).optional(),
+  /** Cuts edited by hand. Unset: the cuts are planned from the script and the B-roll settings. */
+  edit: CutEdit.optional(),
+  /** Text, logo, button and end card shown over the video (overlayModel.ts). */
+  overlays: z.array(Overlay).max(30).optional(),
+  /** Caption words corrected by hand. The voice and the script stay as they are. */
+  captionText: z.object({
+    /** The voice these words were corrected for (voiceKey); another voice needs new captions. */
+    voice: z.string(),
+    words: z.array(WordTimestamp.extend({ word: z.string().min(1).max(120) })).max(3000),
+  }).optional(),
   avatar: AvatarConfig,
   /** When true, avatar clip audio is omitted from the final render. */
   muteAvatar: z.boolean().default(false),
@@ -188,6 +226,8 @@ export const ProjectMetadata = z.object({
   outputFile: z.string().optional(),
   /** When the current final.mp4 was rendered; an approval names the render it is for. */
   renderedAt: z.string().optional(),
+  /** The settings that produced the current final.mp4, so the editor can tell when the video is out of date. */
+  renderedWith: z.record(z.string(), z.unknown()).optional(),
 });
 export type ProjectMetadata = z.infer<typeof ProjectMetadata>;
 

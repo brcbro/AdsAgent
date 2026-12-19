@@ -44,8 +44,8 @@ export function StrategySection() {
     const preset = presets.find((p) => p.id === TONE_CAPTION_PRESET[tone]);
     const mood = TONE_MUSIC_MOOD[tone];
     const track = tracks.find((t) => t.available && (t.mood ?? "energetic") === mood);
-    if (preset) draft.updateCaptions({ presetId: preset.id, fontSize: preset.fontSize, bottomPercent: preset.bottomPercent });
-    if (track) draft.updateMusic({ file: track.file, title: `${track.title}${track.artist ? ` — ${track.artist}` : ""}` });
+    if (preset) draft.updateCaptions({ presetId: preset.id, fontSize: preset.fontSize, bottomPercent: preset.bottomPercent, color: undefined, background: undefined });
+    if (track) draft.updateMusic({ file: track.file, title: `${track.title}${track.artist ? ` — ${track.artist}` : ""}`, ...(track.file !== draft.draft?.music?.file ? { startOffsetMs: undefined } : {}) });
     toast.success(`${preset?.name ?? "Captions"}${track ? ` and "${track.title}"` : ""} applied`, {
       description: track ? undefined : `No ${mood} music in the library yet — add tracks in the Audio tab.`,
     });

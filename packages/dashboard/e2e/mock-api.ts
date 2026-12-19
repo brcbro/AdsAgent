@@ -82,7 +82,10 @@ export function fixtures() {
 
 export interface ApiCall { method: string; path: string; body: unknown }
 
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="400" height="100" fill="#4F46E5"/></svg>';
+
 export async function mockApi(page: Page) {
+  const brand: Record<string, unknown> = { name: "", primary: "#4F46E5", onPrimary: "#FFFFFF", background: "#0F172A", ctaText: "Jetzt mehr erfahren", font: "Arial" };
   const data = fixtures();
   const calls: ApiCall[] = [];
   const unexpected: string[] = [];
@@ -112,9 +115,27 @@ export async function mockApi(page: Page) {
       const p = project(m[1]);
       if (!p) return json({ error: "Not found" }, 404);
       Object.assign(p, body as object, { updatedAt: new Date().toISOString() });
+      for (const [k, v] of Object.entries(p)) if (v === null) delete (p as Record<string, unknown>)[k];
       return json(p);
     }
     if (method === "GET" && (m = path.match(/^\/api\/projects\/([^/]+)\/versions$/))) return json(data.versions[m[1]] ?? []);
+    if (method === "PUT" && path === "/api/import/upload") {
+      const at = new Date().toISOString();
+      const p = { id: "import_1", title: url.searchParams.get("title") || "ad", scriptDe: "", introMs: 6000, avatarZoom: 1, aspectRatio: "4:5", fullAvatar: true,
+        avatar: { heygenAvatarId: "", name: "Imported video" }, captions: { presetId: "none" }, music: { enabled: false }, status: "done", createdAt: at, updatedAt: at,
+        hasSourceClip: true, imported: { from: "file", name: url.searchParams.get("name"), width: 1080, height: 1350 } };
+      data.projects.unshift(p as never);
+      return json(p);
+    }
+    if (method === "POST" && path === "/api/import/meta") return json({ projectId: "proj_ready", existing: false });
+    if (path === "/api/brand") {
+      if (method === "PUT") Object.assign(brand, body as object);
+      return json(brand);
+    }
+    if (method === "PUT" && path === "/api/brand/logo") return json(Object.assign(brand, { logo: { version: "1", width: 400, height: 100 } }));
+    if (method === "GET" && path === "/api/brand/logo") return route.fulfill({ contentType: "image/svg+xml", body: PICTURE });
+    if (method === "GET" && path === "/api/overlays/image") return route.fulfill({ contentType: "image/svg+xml", body: PICTURE });
+    if (method === "GET" && path.endsWith("/beats")) return json({ beats: [] });
     if (method === "GET" && path.endsWith("/caption-preview")) return json({ error: "Caption preview unavailable" }, 404);
     if (method === "POST" && path === "/api/render/cancel") {
       const p = project((body as { projectId: string }).projectId);

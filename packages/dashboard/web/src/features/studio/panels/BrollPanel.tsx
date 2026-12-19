@@ -8,7 +8,7 @@ import { applyClipState, BrollBrowser } from "../BrollBrowser";
 const CUTS = ["1800", "2500", "3500"] as const;
 
 export function BrollPanel() {
-  const { draft } = useStudio();
+  const { project, draft } = useStudio();
   const broll = useBroll();
   const d = draft.draft!;
   const cut = String(d.brollCutMs ?? 1800);
@@ -20,7 +20,18 @@ export function BrollPanel() {
 
   return (
     <>
-      <Section title="B-roll settings" description={`${voiceover ? "B-roll plays the whole video." : "B-roll starts when the hook ends."} Matching clips are picked automatically for each sentence${d.creativeStrategy?.concept?.trim() ? ", steered by the creative strategy" : ""}${focus.length ? ` from ${focus.join(", ")}` : " from the whole library"}.`}>
+      {project.imported && (
+        <Section title="B-roll">
+          <Hint>B-roll is never added to an imported video by itself. Select a shot under the video and choose “Use B-roll” to cover it with a clip.</Hint>
+        </Section>
+      )}
+      {d.edit && !project.imported && (
+        <div role="status" className="border-b border-line bg-accent-subtle px-4 py-3 text-sm text-fg">
+          You edited this video's cuts by hand, so the settings and pins below are not used.{" "}
+          <button type="button" className="font-medium text-accent hover:underline" onClick={() => draft.update({ edit: undefined })}>Reset to automatic cuts</button>
+        </div>
+      )}
+      {!project.imported && <Section title="B-roll settings" description={`${voiceover ? "B-roll plays the whole video." : "B-roll starts when the hook ends."} Matching clips are picked automatically for each sentence${d.creativeStrategy?.concept?.trim() ? ", steered by the creative strategy" : ""}${focus.length ? ` from ${focus.join(", ")}` : " from the whole library"}.`}>
         {/* Older projects without a presenter can still turn B-roll off; avatar videos always cut to B-roll after the hook. */}
         {!voiceover && !d.avatar?.heygenAvatarId && (
           <SwitchRow
@@ -58,7 +69,7 @@ export function BrollPanel() {
           />
           <Hint>No B-roll shot is shorter than this; shorter ones are joined to their neighbour.</Hint>
         </div>
-      </Section>
+      </Section>}
 
       <Section
         title="Library"
@@ -73,7 +84,7 @@ export function BrollPanel() {
         )}
         <BrollBrowser
           compact
-          choices={{
+          choices={project.imported ? undefined : {
             pinned,
             excluded,
             setState: (file, next) => draft.update((d) => {
@@ -82,7 +93,7 @@ export function BrollPanel() {
             }),
           }}
         />
-        <Hint>Pinned clips are always used, each where it fits the script best (extra pins beyond the number of cuts are skipped). Changes apply on the next render or Apply edits.</Hint>
+        {!project.imported && <Hint>Pinned clips are always used, each where it fits the script best (extra pins beyond the number of cuts are skipped). Changes apply on the next render or Apply edits.</Hint>}
       </Section>
     </>
   );

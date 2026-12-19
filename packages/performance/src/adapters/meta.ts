@@ -186,12 +186,28 @@ export class MetaAdapter {
     return out;
   }
 
-  /** Direct MP4 of an ad's video, for teardown in a later step. Needs the account's video read permission. */
+  /**
+   * Direct MP4 of an ad's video, or null for an ad without one. An ad names up to two copies: the one uploaded to the ad
+   * account's library, readable with `ads_read`, and the one on the Page post, which needs access to the Page.
+   */
   async fetchCreativeVideoUrl(adId: string): Promise<string | null> {
-    const ad = await this.get<{ creative?: { video_id?: string } }>(adId.replace(/^meta:/, ""), { fields: "creative{video_id}" });
-    const videoId = ad.creative?.video_id;
-    if (!videoId) return null;
-    const video = await this.get<{ source?: string }>(videoId, { fields: "source" });
-    return video.source ?? null;
+    const ad = await this.get<{ creative?: {
+      video_id?: string; object_story_spec?: { video_data?: { video_id?: string } }; asset_feed_spec?: { videos?: Array<{ video_id?: string }> };
+    } }>(adId.replace(/^meta:/, ""), { fields: "creative{video_id,object_story_spec{video_data{video_id}},asset_feed_spec{videos}}" });
+    const c = ad.creative;
+    const ids = [c?.object_story_spec?.video_data?.video_id, c?.asset_feed_spec?.videos?.[0]?.video_id, c?.video_id];
+    let failure: unknown;
+    for (const id of new Set(ids)) {
+      if (!id) continue;
+      try {
+        const { source } = await this.get<{ source?: string }>(id, { fields: "source" });
+        if (source) return source;
+      } catch (err) {
+        if (err instanceof MetaApiError && err.rateLimited) throw err;
+        failure = err;
+      }
+    }
+    if (failure) throw failure;
+    return null;
   }
 }

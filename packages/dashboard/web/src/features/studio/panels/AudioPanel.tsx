@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, Pause, Play, Upload } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
-import { cn } from "@/lib/format";
+import { cn, timecode } from "@/lib/format";
 import { useInView } from "@/lib/hooks";
 import { keys, useMusic, useStudioConfig } from "@/lib/queries";
 import { useWaveform } from "@/lib/waveform";
@@ -195,7 +195,7 @@ function AddTrack({ defaultMood, onAdded }: { defaultMood: MusicMood; onAdded: (
 }
 
 export function AudioPanel() {
-  const { draft } = useStudio();
+  const { project, draft } = useStudio();
   const config = useStudioConfig().data;
   const music = useMusic();
   const m = draft.draft!.music ?? {};
@@ -211,11 +211,12 @@ export function AudioPanel() {
   const [mood, setMood] = useState<MusicMood | "all">(() => suggested ?? selectedMood ?? "all");
   const moodOf = (t: MusicTrack) => t.mood ?? "energetic";
   const visible = tracks.filter((t) => mood === "all" || moodOf(t) === mood);
-  const choose = (t: MusicTrack) => draft.updateMusic({ file: t.file, title: `${t.title}${t.artist ? ` — ${t.artist}` : ""}` });
+  const choose = (t: MusicTrack) => draft.updateMusic({ file: t.file, title: `${t.title}${t.artist ? ` — ${t.artist}` : ""}`, ...(t.file !== selected ? { startOffsetMs: undefined } : {}) });
 
   return (
     <>
-      <Section title="Voice" description={draft.draft!.videoFormat === "broll_voiceover" ? "ElevenLabs voiceover for this project." : "HeyGen voice (ElevenLabs V4) for this project."}>
+      {project.imported && <Section title="Sound"><Hint>The video keeps its own sound. If it already has music, leave background music off.</Hint></Section>}
+      {!project.imported && <Section title="Voice" description={draft.draft!.videoFormat === "broll_voiceover" ? "ElevenLabs voiceover for this project." : "HeyGen voice (ElevenLabs V4) for this project."}>
         <KeyValue items={[
           { label: "Voice model", value: config?.voiceModel ?? "—" },
           { label: "Language", value: config?.voiceLanguage ?? "—" },
@@ -225,7 +226,7 @@ export function AudioPanel() {
           Apply edits reuses the saved narration. Changing the script creates new narration on the next preview or avatar render, which uses ElevenLabs credits.
           {" "}<Link to="/settings" className="font-medium text-accent hover:underline">Voice settings</Link>
         </Hint>
-      </Section>
+      </Section>}
 
       <Section title="Background music">
         <SwitchRow title="Background music" description="Music bed under the narration" checked={enabled} onCheckedChange={(v) => draft.updateMusic({ enabled: v })} />
@@ -247,6 +248,17 @@ export function AudioPanel() {
             disabled={!enabled}
             onCheckedChange={(v) => draft.updateMusic({ duck: v })}
           />
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-fg">Part of the track</div>
+              <div className="text-xs text-fg-muted" data-testid="music-start">
+                {m.startOffsetMs === undefined ? "A new part is picked on the next render" : `Starts at ${timecode(m.startOffsetMs / 1000)}, kept when you re-render`}
+              </div>
+            </div>
+            <Button size="sm" variant="secondary" disabled={!enabled || m.startOffsetMs === undefined} onClick={() => draft.updateMusic({ startOffsetMs: undefined })}>
+              Pick another part
+            </Button>
+          </div>
           <div>
             <div className="mb-2 flex items-center justify-between">
               <span className="text-sm font-medium text-fg">Track</span>

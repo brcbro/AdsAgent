@@ -227,9 +227,9 @@ test("premium captions: serif font, box, spacing, phrase length and fades reach 
   assert.match(box, /Style: Pop,Arial,33,&H00FFFFFF,&H000000FF,&H730C0C0C,&H80000000,0,0,0,0,100,100,0\.7,0,3,11,0,2,/);
 });
 
-test("social presets export exactly as before", () => {
+test("social presets export their own box, weight and spacing, without fades", () => {
   const social = buildAss(words, styleOf("meta-clean"), 1920);
-  assert.match(social, /Style: Pop,Arial,32,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,0,2,2,48,48,346,1/);
+  assert.match(social, /Style: Pop,Arial,32,&H00FFFFFF,&H000000FF,&H47000000,&H80000000,-1,0,0,0,100,100,0\.6,0,3,10,0,2,48,48,346,1/);
   assert.ok(!social.includes("\\fad"));
   assert.equal((social.match(/^Dialogue:/gm) ?? []).length, 2);
 });

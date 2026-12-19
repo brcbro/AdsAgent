@@ -1,3 +1,4 @@
+import { EditAdButton } from "./EditAdButton";
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -363,6 +364,7 @@ function AdDialog({ row, projects, teardownEnabled, onClose, onAsk }: { row: Lea
           {row.isFatigued && <Badge tone="warning"><TrendingDown className="size-3" /> Fatigued · 7-day hook rate or CTR fell over 30%</Badge>}
           {row.confidence === "low" && <Badge tone="neutral">Low volume · not eligible for winner/loser flags</Badge>}
         </div>
+        {row.ad.platform === "meta" && !row.ad.projectId && <EditAdButton adId={row.adId} />}
         <DiagnosisPanel row={row} />
         <dl className="grid grid-cols-3 gap-x-4 gap-y-2 rounded-lg border border-line bg-subtle p-3 sm:grid-cols-4">
           {stats.map(([k, v]) => <div key={k}><dt className="text-[11px] text-fg-muted uppercase">{k}</dt><dd className="tabular text-sm font-medium text-fg">{v}</dd></div>)}

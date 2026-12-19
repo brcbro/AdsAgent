@@ -22,7 +22,9 @@ export function StudioPage() {
   const shell = useShell();
   const projects = useProjects();
   const [collapsed, setCollapsed] = usePref("sidebarCollapsed");
-  const wide = useMediaQuery("(min-width: 1024px)");
+  // The project list sits beside the editor only when there is room for three columns; below that it is a drawer,
+  // so the video keeps a usable width (at 1024 px the list left the player about 260 px).
+  const wide = useMediaQuery("(min-width: 1280px)");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // /studio with no id opens the most recent project.
@@ -90,6 +92,7 @@ function ProjectWorkspace({ projectId }: { projectId: string }) {
   const videoVersion = useVideoVersion(project);
   const [adjustingCaptions, setAdjustingCaptions] = useState(false);
   const [inspectorTab, setInspectorTab] = useState("script");
+  const [selectedOverlay, setSelectedOverlay] = useState<string | null>(null);
   const wide = useMediaQuery("(min-width: 1024px)");
 
   useHotkeys({
@@ -101,11 +104,28 @@ function ProjectWorkspace({ projectId }: { projectId: string }) {
     },
   });
 
+  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y. Text fields keep the browser's own undo.
+  const { undo, redo, busy } = draft;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || (key !== "z" && key !== "y") || busy) return;
+      const el = e.target as HTMLElement;
+      const textField = el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["range", "checkbox", "radio"].includes((el as HTMLInputElement).type));
+      if (textField || document.querySelector("[role=dialog][data-state=open],[role=alertdialog][data-state=open]")) return;
+      e.preventDefault();
+      if (key === "y" || e.shiftKey) redo(); else undo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo, busy]);
+
   useEffect(() => { if (project?.status !== "done") setAdjustingCaptions(false); }, [project?.status]);
 
   const value = useMemo<StudioState | null>(() => project ? ({
     project, draft, actions, videoVersion, adjustingCaptions, setAdjustingCaptions, inspectorTab, setInspectorTab,
-  }) : null, [project, draft, actions, videoVersion, adjustingCaptions, inspectorTab]);
+    selectedOverlay, setSelectedOverlay,
+  }) : null, [project, draft, actions, videoVersion, adjustingCaptions, inspectorTab, selectedOverlay]);
 
   if (query.isError) {
     return (

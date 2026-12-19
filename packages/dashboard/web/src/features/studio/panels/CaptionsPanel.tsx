@@ -6,9 +6,12 @@ import { usePrefs } from "@/lib/prefs";
 import { usePresets } from "@/lib/queries";
 import type { CaptionPreset } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { Chip, Hint, RangeField, Section, Skeleton } from "@/components/ui/primitives";
+import { Chip, Hint, RangeField, Section, Skeleton, SwitchRow } from "@/components/ui/primitives";
 import { useStudio } from "../studio-context";
-import { CaptionSample } from "../captionStyle";
+import { CaptionSample, withOverrides } from "../captionStyle";
+import { CaptionTextSection } from "./CaptionTextSection";
+import { TranscribeButton } from "./ImportedPanel";
+import { useCaptionWords } from "../useCaptionWords";
 
 type Filter = "all" | "premium" | "word" | "phrase" | "favorites";
 
@@ -20,6 +23,8 @@ export function CaptionsPanel() {
   const tone = draft.draft!.creativeStrategy?.tone;
   const [filter, setFilter] = useState<Filter>(tone === "premium" || tone === "professional" ? "premium" : "all");
   const c = draft.draft!.captions ?? {};
+  const on = c.presetId !== "none";
+  const { spoken } = useCaptionWords();
   const preset = presets.find((p) => p.id === (c.presetId ?? "meta-clean")) ?? presets[0];
   const fontSize = c.fontSize ?? preset?.fontSize ?? 32;
   const bottom = c.bottomPercent ?? preset?.bottomPercent ?? 18;
@@ -29,23 +34,40 @@ export function CaptionsPanel() {
     filter === "all" ? true : filter === "favorites" ? prefs.favoritePresets.includes(p.id)
       : filter === "premium" ? p.look === "premium" : p.mode === filter && p.look !== "premium");
 
-  const choose = (p: CaptionPreset) => draft.updateCaptions({ presetId: p.id, fontSize: p.fontSize, bottomPercent: p.bottomPercent });
+  // A new style brings its own colours and box, not the ones set for the old style.
+  const choose = (p: CaptionPreset) => draft.updateCaptions({ presetId: p.id, fontSize: p.fontSize, bottomPercent: p.bottomPercent, color: undefined, background: undefined });
   const toggleFavorite = (id: string) =>
     setPrefs((prev) => ({ favoritePresets: prev.favoritePresets.includes(id) ? prev.favoritePresets.filter((x) => x !== id) : [...prev.favoritePresets, id] }));
 
+  const captionSwitch = (
+    <Section title="Captions">
+      <SwitchRow title="Show captions" description={project.imported ? "Leave off if the video already has captions in the picture" : undefined} checked={on}
+        onCheckedChange={(v) => {
+          if (!v) return draft.updateCaptions({ presetId: "none" });
+          const p = presets.find((x) => x.id === prefs.defaultPresetId) ?? presets[0];
+          if (p) choose(p);
+        }} />
+      {project.imported && !spoken.length && <><Hint>Captions need the words that are spoken in the video.</Hint><TranscribeButton /></>}
+    </Section>
+  );
+  if (!on) return captionSwitch;
+
   return (
     <>
-      <Section title="Preview" description="Approximate look. The final render uses the same font, colours and position.">
+      {captionSwitch}
+      <Section title="Preview" description="The final render uses the same font, colours and position.">
         {preset ? (
           <div className="mx-auto overflow-hidden rounded-lg bg-stage shadow-md ring-1 ring-black/5" style={{ aspectRatio: "9 / 16", height: 300 }}>
             <div className="relative size-full bg-[radial-gradient(120%_80%_at_30%_20%,#334155_0%,#0f172a_55%,#020617_100%)]">
               <div className="absolute inset-x-3 flex translate-y-1/2 justify-center text-center" style={{ bottom: `${bottom}%` }}>
-                <CaptionSample preset={preset} fontSize={Math.max(10, Math.round(fontSize * 0.42))} text={sample} />
+                <CaptionSample preset={withOverrides(preset, c)} fontSize={Math.max(10, Math.round(fontSize * 0.42))} text={sample} />
               </div>
             </div>
           </div>
         ) : <Skeleton className="mx-auto h-[300px] w-[169px]" />}
       </Section>
+
+      <CaptionTextSection perLine={preset?.mode === "word" ? 1 : preset?.export?.words ?? 5} />
 
       <Section title="Size and position">
         <RangeField label="Font size" value={fontSize} onChange={(v) => draft.updateCaptions({ fontSize: v })} min={20} max={54} unit="px" defaultValue={preset?.fontSize} />

@@ -316,8 +316,8 @@ export function assignSemanticBroll(
       ...beat,
       query,
       clipPath: pick.file,
-      // Seeded: a hook variant cuts into the same moment of each clip as its original.
-      clipInMs: choices.seed ? seededClipIn(choices.seed, query, pick.file) : beat.clipInMs ?? Math.floor(Math.random() * 2500),
+      // Seeded: planning the same video again shows the same moment of each clip, and hook variants match their original.
+      clipInMs: seededClipIn(choices.seed ?? adId, query, pick.file),
     };
   });
 }

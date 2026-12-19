@@ -1,7 +1,7 @@
 import { avatarAllowed } from "../../../pipeline/src/avatar-catalog.js";
 import type express from "express";
 import { DEFAULT_MUSIC, ProjectMetadata, isVoiceoverFormat, savedSourceClip } from "@ai-ads/core";
-import { assertScriptCompliant, buildHookVariants, loadMetadata, saveMetadata } from "@ai-ads/pipeline";
+import { assertScriptCompliant, buildHookVariants, checkOverlays, correctedCaptions, editedBeats, loadMetadata, saveMetadata } from "@ai-ads/pipeline";
 import type { DashboardContext } from "../context.js";
 import { asyncHandler } from "../http.js";
 import { renderState, restoreCanceledRender, startProduce, stopProduce } from "../render-state.js";
@@ -32,9 +32,8 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     merged.status = status;
     delete merged.error;
     merged.createdAt ??= new Date().toISOString();
-    const music = mergeMusic(merged as ProjectMetadata);
-    delete music.startOffsetMs;
-    merged.music = music;
+    // The saved start point stays: mergeClientMetadata drops it only when the track changed.
+    merged.music = mergeMusic(merged as ProjectMetadata);
     if (!merged.captions) merged.captions = { presetId: "meta-clean", fontSize: 32 };
     return ProjectMetadata.safeParse(merged);
   }
@@ -51,11 +50,13 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
 
   /** Why a project can't be produced from scratch, or null. */
   function cannotProduce(meta: ProjectMetadata): string | null {
+    if (meta.imported) return "This is an imported video: it has no presenter or voice to create. Use Apply edits.";
     if (!isVoiceoverFormat(meta) && !meta.avatar?.heygenAvatarId) return "Select an avatar first";
     if (!isVoiceoverFormat(meta) && !avatarAllowed(meta.avatar.heygenAvatarId, meta.avatar.ownership)) {
       return "This presenter is not on the approved shortlist. Choose a shortlisted presenter.";
     }
     if (!meta.scriptDe?.trim()) return "Script is required";
+    try { checkOverlays(meta); } catch (err) { return (err as Error).message; }
     return null;
   }
 
@@ -130,6 +131,8 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
         error: isVoiceoverFormat(meta) ? "No saved voiceover — create the video first" : "No saved source clip — create an avatar video first",
       });
     }
+    // A clip removed from the Library or a blocked claim is reported now, not after the render has started.
+    try { editedBeats(meta, undefined); correctedCaptions(meta); checkOverlays(meta); } catch (err) { return res.status(400).json({ error: (err as Error).message }); }
 
     saveMetadata(meta);
     start(meta.id, { skipHeygen: true });

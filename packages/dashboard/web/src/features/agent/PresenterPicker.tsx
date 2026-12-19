@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { SafeImage } from "@/components/ui/safe-image";
 import { Command } from "cmdk";
 import { Popover } from "radix-ui";
 import { Check, ChevronDown, UserRound } from "lucide-react";
@@ -94,7 +95,6 @@ export function PresenterPicker({ value, onChange, disabled, className, chip, fo
 
 function Thumb({ avatar, size, round }: { avatar: SavedAvatar | null; size: string; round?: boolean }) {
   const shape = round ? "rounded-full" : "rounded-md";
-  return avatar?.image
-    ? <img src={avatar.image} alt="" className={cn("shrink-0 object-cover", shape, size)} loading="lazy" />
-    : <span className={cn("grid shrink-0 place-items-center bg-subtle text-fg-muted", shape, size)} aria-hidden><UserRound className="size-3.5" /></span>;
+  return <SafeImage src={avatar?.image} alt="" className={cn("shrink-0 object-cover", shape, size)} loading="lazy"
+    fallback={<span className={cn("grid shrink-0 place-items-center bg-subtle text-fg-muted", shape, size)} aria-hidden><UserRound className="size-3.5" /></span>} />;
 }

@@ -38,7 +38,7 @@ export async function runAvatarPreview(id: string, onStage: (stage: "voice" | "a
     const { durationMs, subtitlesPath } = await generateAvatarClip(meta.scriptDe, source, {
       avatarId: meta.avatar.heygenAvatarId, voiceId: meta.avatar.voiceId, gender: meta.avatar.gender,
       voiceModel: config.heygenVoiceModel(),
-      portrait: meta.aspectRatio === "9:16",
+      portrait: meta.aspectRatio !== "16:9",
       ...avatarRenderOptions(meta),
       onStatus: status => { if (status !== previous) { previous = status; onStage("avatar", `HeyGen: ${status}`); } },
     });
@@ -63,6 +63,6 @@ export function clipIdentity(savedWords: ClipIdentity | undefined, checkpointPat
 
 /** False when the saved clip shows another presenter or another format; unknown fields (very old clips) are not held against it. */
 export function sameAvatarClip(saved: ClipIdentity, meta: Pick<ProjectMetadata, "aspectRatio" | "avatar">): boolean {
-  const aspect = meta.aspectRatio === "9:16" ? "9:16" : "16:9";
+  const aspect = meta.aspectRatio !== "16:9" ? "9:16" : "16:9";
   return (!saved.avatarId || saved.avatarId === meta.avatar.heygenAvatarId) && (!saved.aspectRatio || saved.aspectRatio === aspect);
 }

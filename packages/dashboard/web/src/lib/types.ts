@@ -4,8 +4,10 @@
  * browser build keeps its own copies.
  */
 
+import type { Aspect, Overlay } from "../../../../core/src/overlayModel";
+
 export type ProjectStatus = "draft" | "generating" | "rendering" | "done" | "error";
-export type AspectRatio = "9:16" | "16:9";
+export type AspectRatio = Aspect;
 
 export interface MusicConfig {
   enabled?: boolean;
@@ -38,6 +40,17 @@ export interface CreativeStrategy {
   /** Library categories to draw B-roll from; empty = all. */
   brollCategories?: string[];
 }
+
+/** One shot of the video, in source time (core/src/cuts.ts). */
+export interface Cut { startMs: number; endMs: number; kind: "talking_head" | "broll"; clip?: string; clipInMs?: number }
+export interface CutEdit { durationMs: number; cuts: Cut[] }
+
+/** A caption word with its time in the voice (core/src/captionLines.ts). */
+export interface CaptionWord { word: string; startMs: number; endMs: number; newLine?: boolean }
+/** Captions corrected by hand, for one voice. */
+export interface CaptionText { voice: string; words: CaptionWord[] }
+
+export interface SequencePiece { source: string; inMs: number; outMs: number; label?: string; sourceMs?: number }
 
 export const MAX_HOOKS = 5;
 
@@ -96,6 +109,10 @@ export interface Project {
   /** Release check; counts only while approval.renderAt === renderedAt (the server sends `approved`). */
   approval?: ApprovalConfig;
   renderedAt?: string;
+  /** Settings behind the current video; missing for renders from before they were recorded. */
+  renderedWith?: Partial<ProjectDraft>;
+  /** Whether the current video shows a presenter, from the server; undefined when not known. */
+  renderHasPresenter?: boolean;
   approved?: boolean;
   /** Export file name without .mp4 (e.g. Concept1_H2), from the server. */
   exportName?: string;
@@ -103,6 +120,13 @@ export interface Project {
   fastCuts?: boolean;
   brollPinned?: string[];
   brollExcluded?: string[];
+  /** Cuts edited by hand; unset = automatic. */
+  edit?: CutEdit;
+  captionText?: CaptionText;
+  /** Imported videos: the pieces the video is joined from (core/src/metadata.ts). Unset: the whole original. */
+  sequence?: SequencePiece[];
+  /** Text, logo, button and end card over the video. */
+  overlays?: Overlay[];
   avatar: AvatarConfig;
   muteAvatar?: boolean;
   avatarVolume?: number;
@@ -114,13 +138,15 @@ export interface Project {
   updatedAt: string;
   outputFile?: string;
   hasSourceClip?: boolean;
+  /** A finished video brought in from outside; nothing is generated for it. */
+  imported?: { from: "file" | "meta"; name?: string; adId?: string; width: number; height: number };
 }
 
 /** Fields the editor may change; everything else is owned by the server and pipeline. */
 export const EDITABLE_FIELDS = [
   "title", "scriptDe", "hookDe", "introMs", "avatarUntil", "aspectRatio", "outputSpeed", "fullAvatar",
   "brollCutMs", "avatar", "music", "captions", "brollPinned", "brollExcluded", "hookVariants", "videoFormat", "creativeStrategy",
-  "brollMinClipMs", "finish", "conceptName", "avatarZoom",
+  "brollMinClipMs", "finish", "conceptName", "avatarZoom", "edit", "captionText", "overlays", "sequence",
 ] as const;
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
 export type ProjectDraft = Pick<Project, EditableField>;
@@ -132,7 +158,7 @@ export interface RenderVersion {
   file: string;
   sizeBytes: number;
   settings: Partial<Pick<Project, "title" | "scriptDe" | "hookDe" | "aspectRatio" | "outputSpeed" | "introMs" | "avatarUntil" | "fullAvatar"
-    | "brollCutMs" | "avatar" | "music" | "captions" | "brollPinned" | "brollExcluded" | "videoFormat" | "creativeStrategy" | "hookVariants">>;
+    | "brollCutMs" | "avatar" | "music" | "captions" | "brollPinned" | "brollExcluded" | "videoFormat" | "creativeStrategy" | "hookVariants" | "edit" | "captionText" | "overlays" | "sequence">>;
 }
 
 export interface CaptionPreset {
@@ -155,6 +181,12 @@ export interface CaptionPreset {
   /** "premium": calm, elegant styles for high-end brands. */
   look?: "social" | "premium";
   fadeMs?: number;
+  /** The look in the exported video (core/src/captionExport.ts), from the server; previews draw from it. */
+  export?: {
+    family: string; bold: boolean; italic: boolean; assScale: number; cssScale: number;
+    color: string; activeColor?: string; outline: number; outlineColor: string; shadow: number;
+    box?: string; letterSpacingEm: number; words: number;
+  };
 }
 
 export type MusicMood = "energetic" | "corporate" | "premium" | "warm" | "wellness";

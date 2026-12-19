@@ -8,6 +8,7 @@ import {
   REPO_ROOT,
   ADS_DIR,
   agentClipPath,
+  overlayFrame,
   savedSourceClip,
   voiceoverClipPath,
   isVoiceoverFormat,
@@ -21,7 +22,7 @@ import {
 } from "@ai-ads/core";
 import { generateAvatarClip } from "./heygen.js";
 import { publishToVideoFolder } from "./publish.js";
-import { saveRenderVersion } from "./versions.js";
+import { listRenderVersions, saveRenderVersion, settingsSnapshot } from "./versions.js";
 import { loadReusableNarration, narrationRequest, synthesize } from "./elevenlabs.js";
 import { ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
 import { getAvatarLook, getVoice, resolveLook, type HeyGenAvatar } from "./heygen.js";
@@ -31,6 +32,11 @@ import { resolveFfmpegBin } from "./ffmpeg-render.js";
 import { assertScriptCompliant } from "./compliance.js";
 import { avatarAllowed } from "./avatar-catalog.js";
 import { planBeatsForAd } from "./beat-plan.js";
+import { editedBeats } from "./edited-cuts.js";
+import { correctedCaptions } from "./caption-text.js";
+import { checkOverlays } from "./overlay-image.js";
+import { importedBeats, importedWords, sceneTimes, shotsFromScenes } from "./import-video.js";
+import { joinPieces, pieceStarts } from "./sequence.js";
 import { renderAd, applyOutputSpeed } from "./render-ad.js";
 
 export type ProduceOptions = {
@@ -69,26 +75,50 @@ function inferGender(name?: string): "male" | "female" {
 const probeDurationMs = probeMediaDurationMs;
 
 /**
- * The cuts of an earlier render, reused when only captions or music changed. A different script or hook
- * means the old cut points no longer match the voice, so the beats are planned again.
- * Files from before this check carry no script and are kept as they were.
+ * The cuts of an earlier render, reused so that re-rendering captions or music leaves the B-roll alone.
+ * They are planned again when anything they depend on changed: the script, the hook, the voice's length, the cut
+ * lengths, the format, the pinned or excluded clips, the strategy, or a clip that is no longer on disk.
  */
-function readSavedBeats(beatsPath: string, meta: ProjectMetadata): Beat[] | undefined {
+export function readSavedBeats(beatsPath: string, meta: ProjectMetadata, durationMs: number | undefined, semantic: boolean): Beat[] | undefined {
   if (!fs.existsSync(beatsPath)) return undefined;
+  const replan = (why: string) => { console.log(`[${meta.id}] ${why} since the last render: planning the cuts again`); return undefined; };
   try {
-    const saved = JSON.parse(fs.readFileSync(beatsPath, "utf-8")) as { beats?: Beat[]; scriptDe?: string; hookDe?: string; cut?: object };
-    if (!Array.isArray(saved.beats)) return undefined;
+    const saved = JSON.parse(fs.readFileSync(beatsPath, "utf-8")) as { beats?: Beat[]; scriptDe?: string; hookDe?: string; cut?: object; plan?: object };
+    if (!Array.isArray(saved.beats) || !saved.beats.length) return undefined;
     if (saved.scriptDe !== undefined && (saved.scriptDe !== meta.scriptDe || (saved.hookDe ?? "") !== (meta.hookDe ?? ""))) {
-      console.log(`[${meta.id}] Script or hook changed since the last render: planning the cuts again`);
-      return undefined;
+      return replan("Script or hook changed");
     }
     // Files from before cut settings were recorded count as "no settings".
-    if (JSON.stringify(saved.cut ?? {}) !== JSON.stringify(cutSettings(meta))) {
-      console.log(`[${meta.id}] Cut length changed since the last render: planning the cuts again`);
-      return undefined;
+    if (JSON.stringify(saved.cut ?? {}) !== JSON.stringify(cutSettings(meta))) return replan("Cut length changed");
+    // New narration or a new presenter clip moves every word.
+    if (durationMs !== undefined && Math.abs(saved.beats[saved.beats.length - 1].endMs - durationMs) > 100) return replan("Voice changed");
+    if (saved.beats.some((b) => b.clipPath && !fs.existsSync(b.clipPath))) return replan("A B-roll clip was moved or removed");
+    const now = JSON.stringify(planSettings(meta, semantic));
+    if (saved.plan) return JSON.stringify(saved.plan) === now ? saved.beats : replan("B-roll settings changed");
+    // Cuts saved before the plan was recorded: the newest version holds the settings they were made with.
+    const last = listRenderVersions(meta.id, path.dirname(beatsPath))[0]?.settings;
+    if (last) {
+      const before = planSettings({ ...last, fastCuts: meta.fastCuts }, saved.beats.some((b) => !!b.query));
+      return JSON.stringify(before) === now ? saved.beats : replan("B-roll settings changed");
     }
-    return saved.beats;
+    return semantic ? undefined : saved.beats;
   } catch { return undefined; }
+}
+
+/** What the cuts depend on besides the script and the cut lengths; recorded with them in beats.json. */
+export function planSettings(
+  meta: Partial<Pick<ProjectMetadata, "introMs" | "avatarUntil" | "fullAvatar" | "fastCuts" | "videoFormat" | "brollPinned" | "brollExcluded" | "creativeStrategy">>,
+  semantic: boolean,
+) {
+  const voiceover = isVoiceoverFormat(meta);
+  return {
+    semantic,
+    voiceover,
+    intro: voiceover ? null : [meta.avatarUntil ?? "custom", meta.introMs ?? null, !!meta.fullAvatar, !!meta.fastCuts],
+    pinned: meta.brollPinned ?? [],
+    excluded: [...(meta.brollExcluded ?? [])].sort(),
+    strategy: [strategyText(meta.creativeStrategy), [...(meta.creativeStrategy?.brollCategories ?? [])].sort()],
+  };
 }
 
 /** The settings the B-roll cut points depend on, recorded with them in beats.json. */
@@ -124,7 +154,10 @@ export async function runProduce(
   options: ProduceOptions = produceOptionsFromArgv(),
 ): Promise<ProjectMetadata> {
   // Claims are checked before anything is generated or paid for.
-  assertScriptCompliant(meta.scriptDe);
+  // An imported video's script is a transcript of what it already says; only text added here is checked.
+  if (!meta.imported) assertScriptCompliant(meta.scriptDe);
+  if (meta.imported && !options.skipHeygen) throw new Error("This is an imported video: it has no presenter or voice to create. Use Apply edits.");
+  checkOverlays(meta);
 
   const dir = ensureDir(adDir(meta.id));
   const { skipHeygen } = options;
@@ -146,7 +179,19 @@ export async function runProduce(
   const agentAvatarPath = agentClipPath(meta.id);
   let avatarPath = agentAvatarPath;
 
-  if (skipHeygen) {
+  if (meta.imported) {
+    avatarPath = adAvatarPath;
+    const joined = await joinPieces(meta, (msg) => console.log(`[${meta.id}] ${msg}`));
+    if (!fs.existsSync(avatarPath)) throw new Error("The imported video file is missing.");
+    console.log(`[${meta.id}] Reusing saved source clip (imported video)`);
+    seg.durationMs = await probeDurationMs(avatarPath);
+    // New footage has new shots: found again, and every joint between two pieces is a cut too.
+    if (joined || !fs.existsSync(path.join(dir, "beats.json"))) {
+      const scenes = [...await sceneTimes(avatarPath, seg.durationMs), ...pieceStarts(meta.sequence).slice(1)];
+      fs.writeFileSync(path.join(dir, "beats.json"), JSON.stringify({ introMs: 0, imported: true, beats: shotsFromScenes(scenes, seg.durationMs) }, null, 2));
+    }
+    seg.words = importedWords(meta.id);
+  } else if (skipHeygen) {
     const savedClip = savedSourceClip(meta.id, meta.videoFormat);
     if (!savedClip) throw new Error(voiceover ? "No saved voiceover. Create the video first." : "No saved source clip. Create an avatar video first.");
     avatarPath = savedClip;
@@ -158,7 +203,9 @@ export async function runProduce(
     let savedWords: WordTimestamp[] | undefined;
     if (fs.existsSync(propsPath)) {
       try {
-        savedWords = JSON.parse(fs.readFileSync(propsPath, "utf-8")).segments?.[0]?.words;
+        // The words as spoken; `words` holds the corrected captions when there are any.
+        const saved = JSON.parse(fs.readFileSync(propsPath, "utf-8")).segments?.[0];
+        savedWords = saved?.voiceWords ?? saved?.words;
       } catch {
         savedWords = undefined;
       }
@@ -197,7 +244,8 @@ export async function runProduce(
     const look = await getAvatarLook(meta.avatar.heygenAvatarId || config.heygenAvatarId());
     await useAvatarVoice(meta, look);
     const gender = meta.avatar.gender ?? inferGender(meta.avatar.name);
-    const portrait = meta.aspectRatio === "9:16";
+    // Square and 4:5 videos crop the portrait clip.
+    const portrait = meta.aspectRatio !== "16:9";
     const heygenT0 = Date.now();
     ensureDir(path.dirname(agentAvatarPath));
 
@@ -251,9 +299,24 @@ export async function runProduce(
   }
   seg.avatarPath = avatarPath;
 
+  // Hand-edited cuts win. beats.json keeps the automatic plan, so "Reset to automatic" can go back to it.
+  const edited = editedBeats(meta, seg.durationMs);
+  if (meta.edit && !edited) {
+    console.log(`[${meta.id}] The edited cuts no longer fit the voice or format: planning the cuts again`);
+    delete meta.edit;
+  }
+  const captionWords = correctedCaptions(meta, seg.words);
+  if (meta.captionText && !captionWords) {
+    console.log(`[${meta.id}] The corrected captions belong to an earlier voice: using the new voice's words`);
+    delete meta.captionText;
+  }
   const beatsPath = path.join(dir, "beats.json");
-  const savedBeats = skipHeygen && !options.shuffleBroll && !options.semanticBroll ? readSavedBeats(beatsPath, meta) : undefined;
-  if (savedBeats) {
+  const savedBeats = !edited && meta.imported ? importedBeats(meta.id, seg.durationMs!) : !edited && skipHeygen && !options.shuffleBroll ? readSavedBeats(beatsPath, meta, seg.durationMs, options.semanticBroll) : undefined;
+  if (edited) {
+    console.log(`[${meta.id}] Using the ${edited.length} edited cuts`);
+    seg.beats = edited;
+  } else if (savedBeats) {
+    console.log(`[${meta.id}] Keeping the B-roll cuts of the last render`);
     seg.beats = savedBeats;
   } else {
     let introMs = meta.introMs;
@@ -270,6 +333,7 @@ export async function runProduce(
       brollCutMs: meta.brollCutMs,
       minClipMs: cutSettings(meta).minMs,
       cut: cutSettings(meta),
+      plan: planSettings(meta, options.semanticBroll),
       fastCuts: meta.fastCuts,
       semantic: options.semanticBroll,
       pinned: meta.brollPinned,
@@ -297,6 +361,7 @@ export async function runProduce(
   let renderPath = await renderAd(voiceover ? { ...meta, muteAvatar: false } : meta, seg, renderer, {
     skipHeygen,
     factory: options.factory,
+    captionWords,
     save: saveMetadata,
     finish: finishSettings(meta),
   });
@@ -318,6 +383,7 @@ export async function runProduce(
   meta.updatedAt = new Date().toISOString();
   // A new render needs a new approval (see isApproved).
   meta.renderedAt = meta.updatedAt;
+  meta.renderedWith = settingsSnapshot(meta);
   saveMetadata(meta);
 
   // History is a convenience: a failed copy must not fail an otherwise finished render.
@@ -333,7 +399,7 @@ export async function runProduce(
 /** A black picture carrying the narration: the voiceover video's source, reused by Apply edits. */
 async function buildVoiceoverSource(meta: ProjectMetadata, audioPath: string): Promise<string> {
   const out = voiceoverClipPath(meta.id);
-  const [width, height] = meta.aspectRatio === "9:16" ? [1080, 1920] : [1920, 1080];
+  const { width, height } = overlayFrame(meta.aspectRatio);
   const audioMs = await probeDurationMs(audioPath);
   const pending = `${out}.pending.mp4`;
   await runMedia(resolveFfmpegBin(), [
@@ -371,7 +437,7 @@ export function saveHeygenWords(meta: ProjectMetadata, durationMs: number, subti
   if (!words.length) words = proportionalWords(meta.scriptDe, durationMs);
   ensureDir(adDir(meta.id));
   fs.writeFileSync(heygenWordsPath(meta.id), JSON.stringify({ scriptDe: meta.scriptDe, voiceId: meta.avatar.voiceId, voiceModel: config.heygenVoiceModel(),
-    avatarId: meta.avatar.heygenAvatarId, aspectRatio: meta.aspectRatio === "9:16" ? "9:16" : "16:9",
+    avatarId: meta.avatar.heygenAvatarId, aspectRatio: meta.aspectRatio !== "16:9" ? "9:16" : "16:9",
     look: resolveLook(avatarRenderOptions(meta)).key, source, words }, null, 2));
   console.log(`[${meta.id}] Caption timings: ${source === "srt" ? "HeyGen subtitles" : "estimated from clip length"}`);
   return words;

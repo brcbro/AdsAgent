@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Beat, WordTimestamp } from "@ai-ads/core";
+import { captionExport, captionLines, type Beat, type WordTimestamp } from "@ai-ads/core";
 import { ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
 import {
   appendCtaArrowToAss,
@@ -64,16 +64,14 @@ export type FfmpegCaptionStyle = {
   fontWeight: number;
   fontSize: number;
   color: string;
+  activeColor?: string;
   stroke: string;
   shadow: string;
   bottomPercent: number;
   fontStyle?: string;
   mode: "phrase" | "word";
   uppercase?: boolean;
-  /**
-   * "premium" presets export with their own typeface, letter spacing, background box, phrase length and
-   * fades. Older (social) presets keep the export they always had.
-   */
+  /** "premium" presets fade each line in and out. The look itself comes from captionExport (core). */
   look?: "social" | "premium";
   background?: string;
   letterSpacing?: string;
@@ -104,6 +102,8 @@ export type FfmpegRenderInput = {
    */
   ctaEnabled?: boolean;
   outputSpeed?: number;
+  /** Pictures shown over the video and under the captions, in drawing order (overlay-image.ts). */
+  overlays?: Array<{ file: string; startMs: number; endMs: number; inMs: number; outMs: number; x: number; y: number }>;
   /** Image finishing: film grain (0 = off) and colour matching of the presenter to the B-roll. */
   finish?: { grain: number; matchColor: boolean };
 };
@@ -172,30 +172,6 @@ function msToAss(ms: number): string {
   return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
 }
 
-function hexToAssBgr(hex: string): string {
-  const h = hex.replace("#", "");
-  if (h.length !== 6) return "&H00FFFFFF";
-  const r = h.slice(0, 2);
-  const g = h.slice(2, 4);
-  const b = h.slice(4, 6);
-  return `&H00${b}${g}${r}`.toUpperCase();
-}
-
-function assFontName(style: FfmpegCaptionStyle): string {
-  // Georgia ships with Windows and macOS; libass finds it by name.
-  if (style.look === "premium" && /georgia|times|serif/i.test(style.fontFamily.split(",")[0] ?? "")) return "Georgia";
-  if (style.look === "premium") return "Arial";
-  if (/poppins/i.test(style.fontFamily)) {
-    return style.fontStyle === "italic" ? "Arial Bold Italic" : "Arial Bold";
-  }
-  return style.fontWeight >= 700 ? "Arial Bold" : "Arial";
-}
-
-function outlinePx(stroke: string): number {
-  const m = stroke.match(/(\d+)px/);
-  return m ? parseInt(m[1], 10) : 0;
-}
-
 /** CSS rgba()/#hex → ASS &HAABBGGRR (ASS alpha: 00 opaque, FF transparent). */
 export function cssColorToAss(css: string): string | undefined {
   const rgba = css.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)/i);
@@ -208,38 +184,25 @@ export function cssColorToAss(css: string): string | undefined {
   return `&H${h(255 * (1 - Math.max(0, Math.min(1, a))))}${h(b)}${h(g)}${h(r)}`;
 }
 
-/** Letter spacing in ASS pixels from a CSS em value. */
-function assSpacing(style: FfmpegCaptionStyle): number {
-  const em = style.letterSpacing?.match(/^(-?[\d.]+)em$/);
-  return em ? Math.round(Number(em[1]) * style.fontSize * 10) / 10 : 0;
-}
-
-/** ASS shadow depth from a CSS text-shadow ("0 1px 6px …" → 1). */
-function assShadow(style: FfmpegCaptionStyle): number {
-  if (!style.shadow || style.shadow === "none") return 0;
-  const y = style.shadow.match(/^\s*-?\d+(?:px)?\s+(-?\d+)px/);
-  return y ? Math.max(1, Math.min(3, Math.abs(Number(y[1])))) : 1;
-}
-
 function escapeAss(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
 }
 
 export function buildAss(words: WordTimestamp[], style: FfmpegCaptionStyle, height: number): string {
-  const premium = style.look === "premium";
-  const font = assFontName(style);
-  const primary = hexToAssBgr(style.color);
+  const look = captionExport(style);
+  const size = Math.round(style.fontSize * look.assScale);
   const marginV = Math.round(height * (style.bottomPercent / 100));
-  const bold = style.fontWeight >= 700 ? -1 : 0;
-  const italic = style.fontStyle === "italic" ? -1 : 0;
-  // Premium: a translucent box (BorderStyle 3 draws the outline colour as a box, the outline width as padding).
-  const box = premium && style.background && style.background !== "none" ? cssColorToAss(style.background) : undefined;
-  const borderStyle = box ? 3 : 1;
-  const outline = box ? Math.round(style.fontSize * 0.32) : outlinePx(style.stroke);
-  const outlineColour = box ?? "&H00000000";
-  const shadow = premium ? (box ? 0 : assShadow(style)) : 2;
-  const spacing = premium ? assSpacing(style) : 0;
-  const fade = premium && style.fadeMs ? `{\\fad(${style.fadeMs},${style.fadeMs})}` : "";
+  const ass = (css: string, fallback: string) => cssColorToAss(css) ?? fallback;
+  const primary = ass(look.color, "&H00FFFFFF");
+  const spacing = Math.round(look.letterSpacingEm * style.fontSize * 10) / 10;
+  const fade = style.look === "premium" && style.fadeMs ? `{\\fad(${style.fadeMs},${style.fadeMs})}` : "";
+  // BorderStyle 3 draws the outline colour as a box, the outline width as its padding.
+  const boxColor = look.box ? cssColorToAss(look.box) : undefined;
+  const styleLine = (name: string, box: boolean) =>
+    `Style: ${name},${look.family},${size},${primary},&H000000FF,${box ? boxColor : ass(look.outlineColor, "&H00000000")},&H80000000,`
+    + `${look.bold ? -1 : 0},${look.italic ? -1 : 0},0,0,100,100,${spacing},0,${box ? 3 : 1},${box ? Math.round(style.fontSize * 0.32) : look.outline},${look.shadow},2,48,48,${marginV},1`;
+  // With a highlighted word the box is its own layer: drawn per colour run it would overlap itself and show seams.
+  const separateBox = !!boxColor && !!look.activeColor;
 
   const header = `[Script Info]
 ScriptType: v4.00+
@@ -249,37 +212,37 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Pop,${font},${style.fontSize},${primary},&H000000FF,${outlineColour},&H80000000,${bold},${italic},0,0,100,100,${spacing},0,${borderStyle},${outline},${shadow},2,48,48,${marginV},1
-
+${styleLine("Pop", !!boxColor && !separateBox)}
+${separateBox ? `${styleLine("Box", true)}\n` : ""}
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
 
   const lines: string[] = [];
-  if (style.mode === "word") {
-    for (const w of words) {
-      const endMs = Math.max(w.endMs, w.startMs + 80);
-      const text = style.uppercase ? w.word.toUpperCase() : w.word;
-      lines.push(
-        `Dialogue: 0,${msToAss(w.startMs)},${msToAss(endMs)},Pop,,0,0,0,,${escapeAss(text)}`,
-      );
-    }
-  } else {
-    const chunk = premium ? Math.max(2, Math.min(10, style.phraseWords ?? 5)) : 5;
-    for (let i = 0; i < words.length; i += chunk) {
-      const slice = words.slice(i, i + chunk);
-      if (!slice.length) continue;
-      const startMs = slice[0].startMs;
-      const endMs = slice[slice.length - 1].endMs;
-      const text = style.uppercase
-        ? slice.map((w) => w.word).join(" ").toUpperCase()
-        : slice.map((w) => w.word).join(" ");
-      lines.push(
-        `Dialogue: 0,${msToAss(startMs)},${msToAss(endMs)},Pop,,0,0,0,,${fade}${escapeAss(text)}`,
-      );
-    }
-  }
+  const line = (layer: number, startMs: number, endMs: number, name: string, text: string) =>
+    lines.push(`Dialogue: ${layer},${msToAss(startMs)},${msToAss(endMs)},${name},,0,0,0,,${text}`);
+  const textOf = (w: WordTimestamp) => escapeAss(style.uppercase ? w.word.toUpperCase() : w.word);
 
+  if (style.mode === "word") {
+    for (const w of words) line(0, w.startMs, Math.max(w.endMs, w.startMs + 80), "Pop", fade + textOf(w));
+    return header + lines.join("\n") + "\n";
+  }
+  const active = look.activeColor ? cssColorToAss(look.activeColor) : undefined;
+  for (const { from, to } of captionLines(words, look.words)) {
+    const slice = words.slice(from, to);
+    const startMs = slice[0].startMs;
+    const endMs = slice[slice.length - 1].endMs;
+    const plain = slice.map(textOf).join(" ");
+    if (!active) { line(0, startMs, endMs, "Pop", fade + plain); continue; }
+    if (separateBox) line(0, startMs, endMs, "Box", `{\\1a&HFF&}${plain}`);
+    // One event per spoken word; each lasts until the next word starts, so the line never blinks.
+    slice.forEach((w, k) => {
+      const until = slice[k + 1]?.startMs ?? endMs;
+      if (until <= w.startMs) return;
+      const text = slice.map((x, n) => (n === k ? `{\\c${active}&}${textOf(x)}{\\c${primary}&}` : textOf(x))).join(" ");
+      line(1, w.startMs, until, "Pop", text);
+    });
+  }
   return header + lines.join("\n") + "\n";
 }
 
@@ -309,6 +272,7 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
     workDir,
     ctaEnabled = process.argv.includes("--cta") && !process.argv.includes("--no-cta"),
     outputSpeed = 1,
+    overlays = [],
     finish,
   } = input;
 
@@ -348,7 +312,10 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
     inputs.push("-i", ctaBluePath, "-i", ctaWhitePath);
     ctaBlueIdx = nextInputIdx;
     ctaWhiteIdx = nextInputIdx + 1;
+    nextInputIdx += 2;
   }
+  const firstOverlayIdx = nextInputIdx;
+  for (const o of overlays) inputs.push("-loop", "1", "-framerate", String(FPS), "-t", ((o.endMs - o.startMs) / 1000).toFixed(3), "-i", o.file);
 
   const durSec = durationMs / 1000;
   let avatarGrade = "";
@@ -392,7 +359,19 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
 
   const assEsc = `'${assPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "'\\''")}'`;
   if (grain) filters.push(`[vcat]${grain}[vgrain]`);
-  filters.push(`[${grain ? "vgrain" : "vcat"}]ass=filename=${assEsc}[vsub]`);
+  let picture = grain ? "vgrain" : "vcat";
+  overlays.forEach((o, i) => {
+    const len = (o.endMs - o.startMs) / 1000;
+    const fades = [
+      ...(o.inMs ? [`fade=t=in:st=0:d=${o.inMs / 1000}:alpha=1`] : []),
+      ...(o.outMs ? [`fade=t=out:st=${(len - o.outMs / 1000).toFixed(3)}:d=${o.outMs / 1000}:alpha=1`] : []),
+    ].map((f) => `,${f}`).join("");
+    // Converted to the video's own colour matrix here; overlay's default would shift brand colours.
+    filters.push(`[${firstOverlayIdx + i}:v]format=rgba${fades},scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=PTS+${(o.startMs / 1000).toFixed(3)}/TB[ov${i}]`);
+    filters.push(`[${picture}][ov${i}]overlay=x=W*${o.x / 100}-w/2:y=H*${o.y / 100}-h/2:eof_action=pass[vo${i}]`);
+    picture = `vo${i}`;
+  });
+  filters.push(`[${picture}]ass=filename=${assEsc}[vsub]`);
   if (!skipCta && ctaBluePath && ctaWhitePath) {
     filters.push(
       ...ctaButtonOverlayFilters(

@@ -1,11 +1,12 @@
 import { toast } from "sonner";
-import { Copy, RectangleHorizontal, RectangleVertical } from "lucide-react";
+import { Copy } from "lucide-react";
 import { dateTime, PROJECT_STATUS } from "@/lib/format";
 import { copyText } from "@/lib/hooks";
 import type { AspectRatio, AvatarConfig, HeyGenEnginePreference } from "@/lib/types";
 import { Hint, Input, KeyValue, Label, RangeField, Section, Segmented, Select, SwitchRow } from "@/components/ui/primitives";
 import { useMotionPresets } from "@/lib/queries";
 import { useStudio } from "../studio-context";
+import { ASPECT_OPTIONS } from "../aspects";
 import { Link } from "react-router";
 import { useProjectPerformance, useSuggestions } from "@/lib/queries";
 import { SuggestionCard } from "../../performance/SuggestionCard";
@@ -101,15 +102,12 @@ export function SettingsPanel() {
           className="w-full"
           value={d.aspectRatio ?? "16:9"}
           onChange={(v) => draft.update({ aspectRatio: v })}
-          options={[
-            { value: "9:16", label: <><RectangleVertical /> Vertical 9:16</> },
-            { value: "16:9", label: <><RectangleHorizontal /> Horizontal 16:9</> },
-          ]}
+          options={ASPECT_OPTIONS}
         />
-        <p className="text-xs text-fg-muted">9:16 for Reels, TikTok and Stories with portrait talking-head avatars. 16:9 for feed placements and scene avatars.</p>
+        <p className="text-xs text-fg-muted">9:16 for Reels, TikTok and Stories. 4:5 and 1:1 for the Meta feed. 16:9 for YouTube. The picture is cropped from the middle to fit.</p>
       </Section>
 
-      <PresenterLookSection />
+      {!project.imported && <PresenterLookSection />}
 
       <Section title="Image finishing" description="Makes the presenter sit with the B-roll: light film grain and matched colours. Empty settings follow LOOK_GRAIN and LOOK_MATCH_COLOR in .env; with those unset nothing is applied.">
         <RangeField

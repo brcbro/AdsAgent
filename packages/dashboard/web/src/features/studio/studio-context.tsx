@@ -12,6 +12,9 @@ export interface StudioState {
   setAdjustingCaptions: (on: boolean) => void;
   inspectorTab: string;
   setInspectorTab: (tab: string) => void;
+  /** The overlay being edited (Overlays tab and preview). */
+  selectedOverlay: string | null;
+  setSelectedOverlay: (id: string | null) => void;
 }
 
 export const StudioContext = createContext<StudioState | null>(null);

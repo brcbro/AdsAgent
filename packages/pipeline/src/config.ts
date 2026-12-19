@@ -28,6 +28,8 @@ export const config = {
   elevenLabsVoiceId: () => required("ELEVENLABS_VOICE_ID"),
   elevenLabsModel: () => process.env.ELEVENLABS_MODEL || "eleven_v4",
   elevenLabsLanguage: () => process.env.ELEVENLABS_LANGUAGE || "de",
+  /** Speech to text for imported videos. */
+  elevenLabsTranscribeModel: () => process.env.ELEVENLABS_STT_MODEL || "scribe_v2",
   /** ElevenLabs pronunciation dictionary (ELEVENLABS_PRONUNCIATION_DICTIONARY_ID [+ _VERSION_ID]); unset = none. */
   elevenLabsDictionary: (): { id: string; versionId?: string } | undefined => {
     const id = process.env.ELEVENLABS_PRONUNCIATION_DICTIONARY_ID?.trim();

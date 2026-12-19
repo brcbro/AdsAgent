@@ -17,6 +17,14 @@ function pickDraft(project: Project): ProjectDraft {
 
 const AUTOSAVE_MS = 800;
 
+/** One undoable edit: only the fields it touched, so undo never reverts what a render or the server changed since. */
+interface Edit { before: Partial<ProjectDraft>; after: Partial<ProjectDraft>; group: string; at: number }
+const MAX_UNDO = 200;
+/** Edits of the same kind this close together (typing, dragging a slider) are undone in one step. */
+const GROUP_MS = 700;
+
+const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 /*
  * Editor state for one project. Edits live in a local draft that is autosaved shortly after the
  * user stops typing; server refreshes (polling while rendering) only replace the draft when there
@@ -34,6 +42,8 @@ export function useProjectDraft(project: Project | undefined) {
   stateRef.current = saveState;
 
   const busy = isBusy(project?.status);
+  const undoStack = useRef<Edit[]>([]);
+  const redoStack = useRef<Edit[]>([]);
 
   const persist = useCallback(async (id: string, snapshot: ProjectDraft, quiet = false) => {
     setSaveState((s) => (draftFor.current === id ? "saving" : s));
@@ -57,6 +67,8 @@ export function useProjectDraft(project: Project | undefined) {
     if (!project) return;
     if (draftFor.current !== project.id) {
       draftFor.current = project.id;
+      undoStack.current = [];
+      redoStack.current = [];
       setDraft(pickDraft(project));
       setSaveState("saved");
       return;
@@ -90,21 +102,62 @@ export function useProjectDraft(project: Project | undefined) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, []);
 
-  /** Merge a patch into the draft; pass a function to derive the patch from the latest draft. */
-  const update = useCallback((patch: Partial<ProjectDraft> | ((d: ProjectDraft) => Partial<ProjectDraft>)) => {
-    setDraft((d) => (d ? { ...d, ...(typeof patch === "function" ? patch(d) : patch) } : d));
+  const change = useCallback((next: ProjectDraft) => {
+    // Kept in step at once, so several edits in one event build on each other.
+    draftRef.current = next;
+    stateRef.current = "dirty";
+    setDraft(next);
     setSaveState("dirty");
   }, []);
+
+  /**
+   * Merge a patch into the draft; pass a function to derive the patch from the latest draft. Every edit can be
+   * undone. `group` names the gesture an edit belongs to; by default edits to the same fields form one.
+   * A "drag:<n>" gesture is one step however long it takes.
+   */
+  const update = useCallback((patch: Partial<ProjectDraft> | ((d: ProjectDraft) => Partial<ProjectDraft>), group?: string) => {
+    const d = draftRef.current;
+    if (!d) return;
+    const after = typeof patch === "function" ? patch(d) : patch;
+    const fields = (Object.keys(after) as Array<keyof ProjectDraft>).filter((k) => !equal(d[k], after[k]));
+    if (!fields.length) return;
+    const before = Object.fromEntries(fields.map((k) => [k, d[k]])) as Partial<ProjectDraft>;
+    const kind = group ?? fields.join();
+    const last = undoStack.current.at(-1);
+    const now = Date.now();
+    if (last && last.group === kind && (kind.startsWith("drag:") || now - last.at < GROUP_MS) && !redoStack.current.length) {
+      last.before = { ...before, ...last.before };
+      last.after = { ...last.after, ...after };
+      last.at = now;
+    } else {
+      undoStack.current = [...undoStack.current.slice(1 - MAX_UNDO), { before, after, group: kind, at: now }];
+    }
+    redoStack.current = [];
+    change({ ...d, ...after });
+  }, [change]);
 
   const updateCaptions = useCallback((patch: NonNullable<ProjectDraft["captions"]>) => {
-    setDraft((d) => (d ? { ...d, captions: { ...d.captions, ...patch } } : d));
-    setSaveState("dirty");
-  }, []);
+    update((d) => ({ captions: { ...d.captions, ...patch } }), `captions:${Object.keys(patch).join()}`);
+  }, [update]);
 
   const updateMusic = useCallback((patch: NonNullable<ProjectDraft["music"]>) => {
-    setDraft((d) => (d ? { ...d, music: { ...d.music, ...patch } } : d));
-    setSaveState("dirty");
-  }, []);
+    update((d) => ({ music: { ...d.music, ...patch } }), `music:${Object.keys(patch).join()}`);
+  }, [update]);
+
+  const undo = useCallback(() => {
+    const edit = undoStack.current.pop();
+    if (!edit || !draftRef.current) return;
+    edit.at = 0;
+    redoStack.current.push(edit);
+    change({ ...draftRef.current, ...edit.before });
+  }, [change]);
+
+  const redo = useCallback(() => {
+    const edit = redoStack.current.pop();
+    if (!edit || !draftRef.current) return;
+    undoStack.current.push(edit);
+    change({ ...draftRef.current, ...edit.after });
+  }, [change]);
 
   const saveNow = useCallback(async () => {
     if (!draftFor.current || !draftRef.current) return true;
@@ -121,7 +174,8 @@ export function useProjectDraft(project: Project | undefined) {
   /** A render request saved the edits server-side; treat the draft as clean. */
   const markSubmitted = useCallback(() => setSaveState("saved"), []);
 
-  return { draft, saveState, update, updateCaptions, updateMusic, saveNow, merged, markSubmitted, busy };
+  return { draft, saveState, update, updateCaptions, updateMusic, saveNow, merged, markSubmitted, busy,
+    undo, redo, canUndo: undoStack.current.length > 0 && !busy, canRedo: redoStack.current.length > 0 && !busy };
 }
 
 export type DraftApi = ReturnType<typeof useProjectDraft>;

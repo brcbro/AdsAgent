@@ -1,6 +1,12 @@
 export * from "./schema.js";
 export * from "./paths.js";
 export * from "./store.js";
+export * from "./captionLines.js";
+export * from "./cuts.js";
+export { ASPECTS, OVERLAY_FADE_MS, OVERLAY_FONTS, overlayFades, overlayFrame, overlayOpacity, overlayOrder, overlaySpan, overlayText } from "./overlayModel.js";
+export type { Aspect, Brand, Overlay, OverlayFont, OverlayTiming } from "./overlayModel.js";
+export { BrandSettings, DEFAULT_BRAND, Overlay as OverlaySchema } from "./overlays.js";
 export * from "./metadata.js";
 export * from "./captionPresets.js";
+export * from "./captionExport.js";
 export * from "./musicTracks.js";

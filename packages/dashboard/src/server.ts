@@ -14,6 +14,8 @@ import { installLibrarySync, registerLibraryStorageRoutes } from "./library-sync
 import { registerBrollRoutes } from "./routes/broll.js";
 import { registerLearningRoutes } from "./routes/learning.js";
 import { registerMediaRoutes } from "./routes/media.js";
+import { registerImportRoutes } from "./routes/imports.js";
+import { registerOverlayRoutes } from "./routes/overlays.js";
 import { registerPerformanceRoutes } from "./routes/performance.js";
 import { registerProductionRoutes } from "./routes/production.js";
 import { registerProjectRoutes } from "./routes/projects.js";
@@ -49,7 +51,9 @@ registerLibraryStorageRoutes(app, librarySync);
 const brollIngest = installBrollIngest({ busy: () => ctx.isRendering(), onRun: () => librarySync.poke() });
 registerBrollRoutes(app, brollIngest, librarySync);
 registerLearningRoutes(app);
+registerOverlayRoutes(app);
 const performance = registerPerformanceRoutes(app);
+registerImportRoutes(app, performance.metaVideo, ctx);
 
 app.use("/api", (_req, res) => { res.status(404).json({ error: "Unknown API route" }); });
 

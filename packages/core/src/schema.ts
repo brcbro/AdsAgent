@@ -7,6 +7,8 @@ export const WordTimestamp = z.object({
   word: z.string(),
   startMs: z.number(),
   endMs: z.number(),
+  /** Corrected captions only: always starts a new line (captionLines.ts). */
+  newLine: z.boolean().optional(),
 });
 export type WordTimestamp = z.infer<typeof WordTimestamp>;
 

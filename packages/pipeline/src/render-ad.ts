@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   Segment,
+  overlayFrame,
   ProjectMetadata,
   DEFAULT_MUSIC,
   getCaptionPreset,
@@ -16,6 +17,7 @@ import {
   ensureDir,
 } from "@ai-ads/core";
 import { clampBrollToClipLengths, renderWithFfmpeg } from "./ffmpeg-render.js";
+import { prepareOverlays } from "./overlay-image.js";
 import { FFPROBE_TIMEOUT_MS, ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
 
 const run = promisify(execFile);
@@ -24,6 +26,8 @@ export type RenderOptions = {
   skipHeygen: boolean;
   /** Factory mode uppercases captions. */
   factory: boolean;
+  /** Corrected caption words; the spoken ones (seg.words) are used without them. */
+  captionWords?: Segment["words"];
   /** Persist metadata mid-render (music start offset is chosen here). */
   save: (meta: ProjectMetadata) => void;
   /** Image finishing (ffmpeg renderer only). */
@@ -87,7 +91,8 @@ export async function renderAd(
     fontWeight: preset.fontWeight,
     fontSize: meta.captions?.fontSize ?? preset.fontSize,
     color: meta.captions?.color ?? preset.color,
-    activeColor: preset.activeColor ?? meta.captions?.color ?? preset.color,
+    // A colour set on the project replaces both of the preset's colours.
+    activeColor: meta.captions?.color ? undefined : preset.activeColor,
     stroke: preset.stroke,
     shadow: preset.shadow,
     bottomPercent: meta.captions?.bottomPercent ?? preset.bottomPercent,
@@ -107,6 +112,7 @@ export async function renderAd(
   };
 
   const noCaptions = meta.captions?.presetId === "none";
+  const shownWords = opts.captionWords ?? seg.words ?? [];
   let musicStartMs = music.startOffsetMs;
   const videoMs = seg.durationMs ?? 30000;
   const musicVol = music.enabled ? Math.max(0, Math.min(1, music.volume ?? 0.2)) : 0;
@@ -122,8 +128,9 @@ export async function renderAd(
       ensureDir(musicDir);
       stagedMusicPath = path.join(musicDir, "music-bed.mp3");
       await stageMusicTo(absMusic, stagedMusicPath, musicVol);
-      if (musicStartMs === undefined) {
-        const songMs = await musicDurationMs(absMusic);
+      const songMs = await musicDurationMs(absMusic);
+      // Keep the saved start on every re-render, unless the track would run out before the video ends.
+      if (musicStartMs === undefined || (musicStartMs > 0 && musicStartMs + videoMs > songMs)) {
         musicStartMs = randomMusicStart(songMs, videoMs);
         meta.music = { ...music, startOffsetMs: musicStartMs };
         opts.save(meta);
@@ -136,13 +143,13 @@ export async function renderAd(
 
   if (renderer === "ffmpeg") {
     const aspect = meta.aspectRatio ?? "16:9";
-    const [width, height] = aspect === "9:16" ? [1080, 1920] : [1920, 1080];
+    const { width, height } = overlayFrame(aspect);
     fs.writeFileSync(
       path.join(outDir, "render.props.json"),
       JSON.stringify(
         {
           renderer: "ffmpeg",
-          segments: [{ id: seg.id, durationMs: videoMs, words: seg.words, beats: seg.beats }],
+          segments: [{ id: seg.id, durationMs: videoMs, words: shownWords, voiceWords: seg.words, beats: seg.beats }],
           musicStartMs: musicStartMs ?? 0,
           captionStyle,
           avatarZoom: meta.avatarZoom ?? 1,
@@ -154,12 +161,14 @@ export async function renderAd(
         2,
       ),
     );
+    const workDir = ensureDir(path.join(outDir, "ffmpeg-work"));
+    const overlays = prepareOverlays(meta, videoMs, workDir);
     console.log(`[${meta.id}] ffmpeg render...`);
     await renderWithFfmpeg({
       avatarPath: seg.avatarPath!,
       durationMs: videoMs,
       beats: seg.beats,
-      words: noCaptions ? [] : (seg.words ?? []),
+      words: noCaptions ? [] : shownWords,
       captionStyle,
       avatarZoom: meta.avatarZoom ?? 1,
       avatarVolume: meta.avatarVolume ?? 1.4,
@@ -170,13 +179,15 @@ export async function renderAd(
       width,
       height,
       outFile,
-      workDir: path.join(outDir, "ffmpeg-work"),
+      workDir,
+      overlays,
       outputSpeed: meta.outputSpeed ?? 1,
       finish: opts.finish,
     });
     return outFile;
   }
 
+  if (meta.overlays?.length) console.warn(`[${meta.id}] Overlays are drawn by the ffmpeg renderer only; this Remotion render leaves them out`);
   // Clip starts that run past a clip's end would leave a short shot; clamp them to each clip's length.
   seg.beats = await clampBrollToClipLengths(seg.beats);
   const props = {
@@ -185,7 +196,8 @@ export async function renderAd(
         id: seg.id,
         durationMs: videoMs,
         avatarSrc: stage(seg.avatarPath!, publicDir, meta.id),
-        words: noCaptions ? [] : (seg.words ?? []),
+        words: noCaptions ? [] : shownWords,
+        voiceWords: seg.words,
         beats: seg.beats.map((b) => ({
           ...b,
           clipPath: b.clipPath ? stage(b.clipPath, publicDir, meta.id) : undefined,

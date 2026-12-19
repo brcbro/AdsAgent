@@ -9,6 +9,7 @@ export const MAX_RENDER_VERSIONS = 10;
 export const VERSION_SETTING_FIELDS = [
   "title", "scriptDe", "hookDe", "aspectRatio", "outputSpeed", "introMs", "avatarUntil", "fullAvatar", "brollCutMs",
   "avatar", "music", "captions", "brollPinned", "brollExcluded", "videoFormat", "creativeStrategy", "hookVariants",
+  "brollMinClipMs", "finish", "avatarZoom", "edit", "captionText", "overlays", "sequence",
 ] as const;
 
 export type VersionSettings = Partial<Pick<ProjectMetadata, (typeof VERSION_SETTING_FIELDS)[number]>>;

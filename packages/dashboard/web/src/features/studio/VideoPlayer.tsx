@@ -1,20 +1,33 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Gauge, Maximize, Minimize, Pause, Play, Repeat, Volume2, VolumeX } from "lucide-react";
 import { api, videoUrl } from "@/lib/api";
 import { cn, timecode } from "@/lib/format";
 import { useHotkeys } from "@/lib/hooks";
-import { usePresets } from "@/lib/queries";
+import { useBrand, useBroll, usePresets } from "@/lib/queries";
+import type { CutEdit } from "@/lib/types";
 import { IconButton } from "@/components/ui/button";
 import { Menu } from "@/components/ui/menu";
 import { useStudio } from "./studio-context";
-import { captionCss } from "./captionStyle";
+import { aspectRatioOf } from "./aspects";
+import { overlayFrame } from "../../../../../core/src/overlayModel";
+import { CutStrip } from "./CutStrip";
+import { BrollLayer, MusicLayer } from "./LiveLayers";
+import { cutsFromBeats } from "./cuts";
+import { OverlayLayer } from "./OverlayLayer";
+import { overlaySpan } from "./overlays";
+import { changesSinceRender } from "./renderChanges";
+import { captionLines } from "../../../../../core/src/captionLines";
+import { onSeekRequest, setPlayhead } from "./playhead";
+import { useCaptionWords } from "./useCaptionWords";
+import { CaptionWords, captionCss, withOverrides } from "./captionStyle";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const FRAME = 1 / 30;
 
 export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
-  const { project, draft, videoVersion, adjustingCaptions, inspectorTab } = useStudio();
+  const { project, draft, videoVersion, adjustingCaptions, inspectorTab, selectedOverlay, setSelectedOverlay } = useStudio();
+  const brand = useBrand().data;
   const video = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
@@ -25,21 +38,43 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
   const [rate, setRate] = useState(1);
   const [loop, setLoop] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [ratio, setRatio] = useState(project.aspectRatio === "9:16" ? 9 / 16 : 16 / 9);
+  const [ratio, setRatio] = useState(() => aspectRatioOf(project.aspectRatio));
   const [failed, setFailed] = useState(false);
   const [livePreview, setLivePreview] = useState(false);
   const [previewHeight, setPreviewHeight] = useState(0);
   const previewFrame = useRef<HTMLDivElement>(null);
-  const preview = useQuery({ queryKey: ["caption-preview", project.id, videoVersion], queryFn: () => api.captionPreview(project.id), enabled: !sourceClip, retry: false });
+  const { query: preview, words } = useCaptionWords(!sourceClip);
+  const beats = useQuery({ queryKey: ["beats", project.id, videoVersion], queryFn: () => api.beats(project.id), enabled: !sourceClip, retry: false });
+  const clipList = useBroll().data;
+  const clips = useMemo(() => new Map((clipList ?? []).map((c) => [c.file, c])), [clipList]);
+  const automatic = useMemo(() => cutsFromBeats(beats.data?.beats), [beats.data]);
+  const d = draft.draft;
+  const voiceover = d?.videoFormat === "broll_voiceover";
+  // Cuts made for another voice, or with presenter shots in a video without one, are not used by the renderer either.
+  const editFits = !!d?.edit && (!automatic || Math.abs(d.edit.durationMs - automatic.durationMs) <= 100)
+    && !(voiceover && d.edit.cuts.some((c) => c.kind === "talking_head"));
+  const cutList: CutEdit | null = editFits ? d!.edit! : automatic;
   const presets = usePresets().data ?? [];
   const captions = draft.draft?.captions;
   const preset = presets.find((p) => p.id === (captions?.presetId ?? "meta-clean"));
   const previewActive = !sourceClip && livePreview && !!preview.data;
+  const speed = d?.outputSpeed ?? 1;
+  // The rendered file runs at its export speed; cuts and captions are in the voice's own time.
+  const renderedSpeed = project.renderedWith?.outputSpeed ?? project.outputSpeed ?? 1;
+  const sourceMs = Math.round(time * 1000 * (previewActive ? 1 : renderedSpeed));
+  /** Where to continue, in seconds, once the other video has loaded. */
+  const carry = useRef<{ at: number; play: boolean } | null>(null);
+  const showLive = (on: boolean) => {
+    if (on === livePreview || !preview.data) return;
+    const el = video.current;
+    carry.current = { at: (el?.currentTime ?? 0) * (on ? renderedSpeed : 1 / renderedSpeed), play: !!el && !el.paused };
+    setLivePreview(on);
+  };
   const src = sourceClip
     ? `/api/video/${encodeURIComponent(project.id)}/source.mp4?v=${encodeURIComponent(videoVersion ?? "")}`
     : previewActive ? `/api/projects/${encodeURIComponent(project.id)}/caption-preview/video?v=${encodeURIComponent(videoVersion ?? "")}` : videoUrl(project.id, videoVersion);
 
-  useEffect(() => { if (inspectorTab === "captions" && preview.data) setLivePreview(true); }, [inspectorTab, preview.data]);
+  useEffect(() => { if (inspectorTab === "captions" || inspectorTab === "overlays") showLive(true); }, [inspectorTab, preview.data]);
   useEffect(() => {
     const element = previewFrame.current;
     if (!element) return;
@@ -55,7 +90,40 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
+  // timeupdate fires about 4 times a second: too coarse for cuts and captions.
+  useEffect(() => {
+    if (!playing || !previewActive) return;
+    let frameId = requestAnimationFrame(function tick() {
+      if (video.current) setTime(video.current.currentTime);
+      frameId = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [playing, previewActive]);
+
   const v = () => video.current;
+  /** Jump to a moment of the voice. While the other video is loading, that is where it will start. */
+  const seekSource = (ms: number) => {
+    if (carry.current) carry.current.at = ms / 1000;
+    const at = ms / 1000 / (previewActive ? 1 : renderedSpeed);
+    seek(at);
+    setTime(at);
+  };
+  // Panels follow the player and can send it somewhere (caption lines).
+  useEffect(() => { if (!sourceClip) setPlayhead(sourceMs); }, [sourceMs, sourceClip]);
+  const seekRef = useRef(seekSource);
+  seekRef.current = seekSource;
+  useEffect(() => (sourceClip ? undefined : onSeekRequest((ms) => seekRef.current(ms))), [sourceClip]);
+  const durationMs = cutList?.durationMs ?? Math.round(duration * 1000 * (previewActive ? 1 : renderedSpeed));
+  // Choosing an overlay that is not on screen goes to its first full moment.
+  const chosen = inspectorTab === "overlays" ? d?.overlays?.find((o) => o.id === selectedOverlay) : undefined;
+  useEffect(() => {
+    const span = chosen && durationMs ? overlaySpan(chosen.timing, durationMs) : null;
+    if (span && (sourceMs < span.startMs || sourceMs >= span.endMs)) seekSource(Math.min(span.startMs + 250, (span.startMs + span.endMs) / 2));
+  }, [chosen?.id, JSON.stringify(chosen?.timing), !!durationMs]);
+  const changeCuts = (edit: CutEdit | undefined, gesture: string) => {
+    showLive(true);
+    draft.update({ edit }, gesture);
+  };
   const toggle = () => { const el = v(); if (!el) return; if (el.paused) void el.play(); else el.pause(); };
   const seek = (t: number) => { const el = v(); if (el) el.currentTime = Math.min(Math.max(0, t), el.duration || 0); };
   const step = (frames: number) => { const el = v(); if (!el) return; el.pause(); seek(el.currentTime + frames * FRAME); };
@@ -75,20 +143,27 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
     f: toggleFullscreen,
   }, !adjustingCaptions);
 
-  useEffect(() => { if (v()) v()!.playbackRate = rate * (previewActive ? (draft.draft?.outputSpeed ?? 1) : 1); }, [rate, previewActive, draft.draft?.outputSpeed]);
-  useEffect(() => { if (v()) { v()!.muted = muted; v()!.volume = volume; } }, [muted, volume]);
+  useEffect(() => { if (v()) v()!.playbackRate = rate * (previewActive ? speed : 1); }, [rate, previewActive, speed]);
+  useEffect(() => { if (v()) { v()!.muted = muted || (previewActive && !!project.muteAvatar); v()!.volume = volume; } }, [muted, volume, previewActive, project.muteAvatar]);
 
   const fill = duration ? (time / duration) * 100 : 0;
-  const words = preview.data?.words ?? [];
   const activeWord = words.findIndex((word) => time * 1000 >= word.startMs && time * 1000 < Math.max(word.endMs, word.startMs + 80));
-  const captionText = activeWord < 0 ? "" : preset?.mode === "word" ? words[activeWord].word : words.slice(Math.floor(activeWord / 5) * 5, Math.floor(activeWord / 5) * 5 + 5).map((word) => word.word).join(" ");
-  const previewRatio = draft.draft?.aspectRatio === "9:16" ? 9 / 16 : 16 / 9;
+  // The words on screen, grouped as the renderer groups them. A phrase stays up through the pauses between its words.
+  const perLine = preset?.mode === "word" ? 1 : preset?.export?.words ?? 5;
+  const lastSpoken = words.reduce((last, word, i) => (time * 1000 >= word.startMs ? i : last), -1);
+  const lines = useMemo(() => captionLines(words, perLine), [words, perLine]);
+  const span = lines.find((l) => lastSpoken >= l.from && lastSpoken < l.to);
+  const lineStart = span?.from ?? 0;
+  const line = span ? words.slice(span.from, span.to) : [];
+  const lineOn = !!span && (perLine === 1 ? activeWord >= 0 : time * 1000 < line[line.length - 1].endMs);
+  const previewRatio = aspectRatioOf(d?.aspectRatio);
+  const previewScale = previewHeight / overlayFrame(d?.aspectRatio).height;
   const frameRatio = previewActive ? previewRatio : ratio;
 
   return (
     <div ref={frame} className="flex min-h-0 flex-1 flex-col bg-stage">
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-4" style={{ containerType: "size" }}>
-        <div ref={previewFrame} className="relative max-h-full max-w-full" style={{ aspectRatio: frameRatio, width: `min(100cqw, calc(100cqh * ${frameRatio}))` }}>
+        <div ref={previewFrame} className="relative max-h-full max-w-full overflow-hidden rounded-lg" style={{ aspectRatio: frameRatio, width: `min(100cqw, calc(100cqh * ${frameRatio}))` }}>
           {failed ? (
             <div className="grid size-full place-items-center rounded-lg bg-stage-raised p-6 text-center text-sm text-white/60">
               The video file couldn't be loaded. It may have been moved — try Apply edits to render it again.
@@ -108,17 +183,35 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
                 const el = e.currentTarget;
                 setDuration(el.duration);
                 if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight);
-                el.playbackRate = rate * (previewActive ? (draft.draft?.outputSpeed ?? 1) : 1);
+                el.playbackRate = rate * (previewActive ? speed : 1);
+                if (carry.current) {
+                  el.currentTime = Math.min(carry.current.at, el.duration);
+                  setTime(el.currentTime);
+                  if (carry.current.play) void el.play().catch(() => {});
+                  carry.current = null;
+                }
               }}
               onError={() => setFailed(true)}
               className={cn("size-full cursor-pointer rounded-lg bg-black shadow-lg", previewActive ? "object-cover" : "object-contain")}
+              style={previewActive && d?.avatarZoom && d.avatarZoom !== 1 ? { transform: `scale(${d.avatarZoom})` } : undefined}
               aria-label={`${project.title} video`}
             />
           )}
-          {previewActive && preset && captions?.presetId !== "none" && captionText && (
+          {previewActive && cutList && <BrollLayer cuts={cutList.cuts} clips={clips} timeMs={sourceMs} playing={playing} rate={rate * speed} />}
+          {previewActive && !!d?.overlays?.length && (
+            <OverlayLayer overlays={d.overlays} brand={brand} aspect={d.aspectRatio} timeMs={sourceMs} durationMs={durationMs}
+              editing={inspectorTab === "overlays" && !adjustingCaptions && !draft.busy} selected={selectedOverlay} onSelect={setSelectedOverlay}
+              onMove={(id, at, gesture) => draft.update((p) => ({ overlays: p.overlays?.map((o) => (o.id === id ? { ...o, ...at } : o)) }), gesture)} />
+          )}
+          {previewActive && d?.music?.enabled !== false && d?.music?.file && d.music.startOffsetMs !== undefined && (
+            <MusicLayer key={d.music.file} src={`/${d.music.file}`} startMs={d.music.startOffsetMs} timeMs={sourceMs} playing={playing} rate={rate * speed}
+              volume={muted ? 0 : (volume * (d.music.volume ?? 0.25) * 0.16) / (project.avatarVolume || 1.4)} />
+          )}
+          {previewActive && preset && captions?.presetId !== "none" && lineOn && (
             <div className="pointer-events-none absolute inset-x-[4%] text-center" style={{ bottom: `${captions?.bottomPercent ?? preset.bottomPercent}%` }}>
-              <span style={captionCss({ ...preset, color: captions?.color ?? preset.color, background: captions?.background ?? preset.background },
-                (captions?.fontSize ?? preset.fontSize) * previewHeight / (previewRatio < 1 ? 1920 : 1080))}>{captionText}</span>
+              <span style={captionCss(withOverrides(preset, captions), (captions?.fontSize ?? preset.fontSize) * previewScale, previewScale)}>
+                <CaptionWords preset={withOverrides(preset, captions)} words={line.map((w) => w.word)} active={lastSpoken - lineStart} />
+              </span>
             </div>
           )}
           {adjustingCaptions && <CaptionPositionOverlay ratio={frameRatio} />}
@@ -177,10 +270,29 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
         </IconButton>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 bg-stage-raised px-3 pb-2 text-xs text-white/70">
-        <span>{sourceClip ? "Saved avatar clip" : previewActive ? "Live caption preview · presenter footage and saved voice; final video includes your edits" : "Showing the last rendered video"}</span>
-        {!sourceClip && preview.data ? <button type="button" className="font-medium text-white underline" onClick={() => setLivePreview(!livePreview)}>{previewActive ? "Show rendered video" : "Preview captions live"}</button>
-          : preview.isError && inspectorTab === "captions" ? <span>Live caption preview unavailable for this project.</span> : null}
+        <span>{sourceClip ? "Saved avatar clip" : previewActive ? `Live preview of your edits · ${d?.music?.enabled !== false && d?.music?.file && d.music.startOffsetMs === undefined ? "music is added when you render" : "music level and colour matching are approximate"}` : "Showing the last rendered video"}</span>
+        {!sourceClip && preview.data ? <button type="button" className="font-medium text-white underline" onClick={() => showLive(!livePreview)}>{previewActive ? "Show rendered video" : "Preview edits live"}</button>
+          : preview.isError && inspectorTab === "captions" ? <span>Live preview unavailable for this project.</span> : null}
       </div>
+      {!sourceClip && cutList && preview.data && !adjustingCaptions && (
+        <CutStrip
+          cuts={cutList.cuts}
+          durationMs={cutList.durationMs}
+          clips={clips}
+          timeMs={sourceMs}
+          edited={!!d?.edit}
+          canShowPresenter={!voiceover}
+          sourceName={project.imported ? "Original" : "Presenter"}
+          disabled={draft.busy}
+          note={changesSinceRender(project, d).includes("length") ? "You changed the length. Apply edits to join the pieces; until then these are the old cuts."
+            : d?.edit && !editFits ? "Your edited cuts don't fit this voice or format, so the automatic cuts are used."
+            : !d?.edit && !project.imported && changesSinceRender(project, d).some((c) => ["B-roll", "script", "format"].includes(c)) ? "These are the cuts of the last render. They are planned again when you render, because the settings changed."
+            : undefined}
+          onSeek={seekSource}
+          onChange={(cuts, gesture) => changeCuts({ durationMs: cutList.durationMs, cuts }, gesture)}
+          onReset={() => changeCuts(undefined, "reset")}
+        />
+      )}
     </div>
   );
 }
@@ -198,7 +310,8 @@ function CaptionPositionOverlay({ ratio }: { ratio: number }) {
   const [dragging, setDragging] = useState(false);
   const preset = presets.find((p) => p.id === (draft.draft?.captions?.presetId ?? "meta-clean")) ?? presets[0];
   const pct = draft.draft?.captions?.bottomPercent ?? preset?.bottomPercent ?? 18;
-  const vertical = ratio < 1;
+  // Reels and Stories put their own controls over 9:16 videos only.
+  const vertical = ratio < 0.6;
 
   const setPct = (value: number, snap: boolean) => {
     let next = Math.round(Math.min(85, Math.max(5, value)));

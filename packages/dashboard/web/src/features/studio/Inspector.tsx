@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
+import { SafeImage } from "@/components/ui/safe-image";
 import { Tabs } from "radix-ui";
-import { AudioLines, Captions, ChevronDown, Copy, Film, Lock, Mic, Play, ScrollText, SlidersHorizontal, UserRound, Wand2 } from "lucide-react";
+import { AudioLines, Captions, Layers, ChevronDown, Copy, Film, Lock, Mic, Play, ScrollText, SlidersHorizontal, UserRound, Wand2 } from "lucide-react";
 import { cn } from "@/lib/format";
 import { usePref } from "@/lib/prefs";
 import { useMediaQuery } from "@/lib/hooks";
@@ -14,6 +15,7 @@ import { ScriptPanel } from "./panels/ScriptPanel";
 import { AudioPanel } from "./panels/AudioPanel";
 import { CaptionsPanel } from "./panels/CaptionsPanel";
 import { BrollPanel } from "./panels/BrollPanel";
+import { OverlaysPanel } from "./panels/OverlaysPanel";
 import { SettingsPanel } from "./panels/SettingsPanel";
 
 const TABS = [
@@ -21,6 +23,7 @@ const TABS = [
   { id: "audio", label: "Audio", icon: AudioLines, Panel: AudioPanel },
   { id: "captions", label: "Captions", icon: Captions, Panel: CaptionsPanel },
   { id: "broll", label: "B-roll", icon: Film, Panel: BrollPanel },
+  { id: "overlays", label: "Overlays", icon: Layers, Panel: OverlaysPanel },
   { id: "settings", label: "Settings", icon: SlidersHorizontal, Panel: SettingsPanel },
 ];
 
@@ -76,7 +79,7 @@ export function Inspector() {
                 "data-[state=active]:text-fg data-[state=active]:after:bg-accent",
               )}
             >
-              <Icon className="hidden size-4 @[440px]:block" aria-hidden />
+              <Icon className="hidden size-4 @[540px]:block" aria-hidden />
               {label}
             </Tabs.Trigger>
           ))}
@@ -101,9 +104,21 @@ export function Inspector() {
 }
 
 function AvatarCard() {
-  const { draft } = useStudio();
+  const { project, draft } = useStudio();
   const [open, setOpen] = useState(false);
   const avatar = draft.draft?.avatar;
+  if (project.imported) {
+    return (
+      <div className="flex shrink-0 items-center gap-3 border-b border-line p-3">
+        <div className="grid h-14 w-11 shrink-0 place-items-center rounded-md border border-line bg-subtle text-fg-muted"><Film className="size-4" aria-hidden /></div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold text-fg">Imported video</div>
+          <div className="mt-1"><Badge tone="info">{project.imported.from === "meta" ? "From Meta" : "From a file"}</Badge></div>
+          <div className="mt-1 truncate text-xs text-fg-muted" title={project.imported.name}>{project.imported.name}</div>
+        </div>
+      </div>
+    );
+  }
   if (draft.draft?.videoFormat === "broll_voiceover") {
     return (
       <div className="flex shrink-0 items-center gap-3 border-b border-line p-3">
@@ -128,9 +143,8 @@ function AvatarCard() {
   return (
     <div className="flex shrink-0 items-center gap-3 border-b border-line p-3">
       <div className="grid h-14 w-11 shrink-0 place-items-center overflow-hidden rounded-md border border-line bg-subtle text-fg-muted">
-        {avatar?.previewImageUrl
-          ? <img src={avatar.previewImageUrl} alt="" className="size-full object-cover" />
-          : isLocal ? <AudioLines className="size-4" /> : <UserRound className="size-4" />}
+        <SafeImage src={avatar?.previewImageUrl} alt="" className="size-full object-cover"
+          fallback={isLocal ? <AudioLines className="size-4" /> : <UserRound className="size-4" />} />
       </div>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-semibold text-fg">{isHeygen ? avatar?.name || "HeyGen avatar" : isLocal ? "Waveform intro" : "No presenter"}</div>

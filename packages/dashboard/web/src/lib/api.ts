@@ -1,9 +1,11 @@
 import type {
+  CaptionWord, Cut,
   AgentJob, AgentSession, AvatarShortlist, MotionPreset, AgentSessionSummary, AgentState, ScriptCheck, WorkerInfo, AvatarPage, AvatarVoice, HeyGenVoice, LibraryImportReport, LibraryStorage, BrollClip, BrollImportResult, BrollIngestState, CaptionPreset, MusicTrack,
   Project, ProjectDraft, RenderStatus, RenderVersion, StudioConfig,
   AdSeriesPoint, AskAnswer, DiagnosisFix, KbBriefing, MetaConnection, MetaConnectionInput, MetaConnectionTest, PatternsResponse, PerformanceOverview, PlatformAd, ProjectPerformance,
   Suggestion, SuggestionKind, SyncReport, Teardown, TeardownReport,
 } from "./types";
+import type { Brand } from "../../../../core/src/overlayModel";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -13,6 +15,31 @@ export class ApiError extends Error {
 }
 
 /** Fetch JSON; non-2xx responses throw an ApiError carrying the server's `error` message. */
+/** JSON drops undefined fields, so a cleared setting would silently keep its old value: send null instead. */
+function withCleared<T extends object>(edits: T): T {
+  return Object.fromEntries(Object.entries(edits).map(([k, v]) => [k, v === undefined ? null : v])) as T;
+}
+
+/** One streamed PUT with upload progress. */
+function upload<T>(path: string, file: File, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", path);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onerror = () => reject(new ApiError("Can't reach the dashboard server. Check that `pnpm dashboard` is running.", 0));
+    xhr.onabort = () => reject(new ApiError("Upload cancelled", 0));
+    xhr.onload = () => {
+      let data: unknown;
+      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data as T);
+      else reject(new ApiError((data as { error?: string } | undefined)?.error ?? `Upload failed (${xhr.status})`, xhr.status));
+    };
+    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(file);
+  });
+}
+
 async function request<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   let response: Response;
@@ -40,21 +67,26 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
 const enc = encodeURIComponent;
 
 export const api = {
-  captionPreview: (id: string) => request<{ words: Array<{ word: string; startMs: number; endMs: number }> }>(`/api/projects/${enc(id)}/caption-preview`),
+  brand: () => request<Brand>("/api/brand"),
+  saveBrand: (brand: Partial<Brand>) => request<Brand>("/api/brand", { method: "PUT", json: brand }),
+  uploadLogo: (file: File) => request<Brand>("/api/brand/logo", { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file }),
+  removeLogo: () => request<Brand>("/api/brand/logo", { method: "DELETE" }),
+  beats: (id: string) => request<{ beats: Array<Omit<Cut, "clip"> & { clipPath?: string }> }>(`/api/projects/${enc(id)}/beats`),
+  captionPreview: (id: string) => request<{ words: CaptionWord[] }>(`/api/projects/${enc(id)}/caption-preview`),
   performanceScripts: (context: string) => request<{ scripts: Array<{ title: string; script: string; rationale: string; sourceAdIds: string[] }>; sources: Array<{ id: string; name: string }> }>("/api/performance/scripts", { json: { context } }),
   projects: () => request<Project[]>("/api/projects"),
   project: (id: string) => request<Project>(`/api/projects/${enc(id)}`),
   createProject: (body: Partial<Project>) => request<Project>("/api/projects", { json: body }),
   saveProject: (id: string, draft: Partial<ProjectDraft>) =>
-    request<Project>(`/api/projects/${enc(id)}/metadata`, { method: "PUT", json: draft }),
+    request<Project>(`/api/projects/${enc(id)}/metadata`, { method: "PUT", json: withCleared(draft) }),
   versions: (id: string) => request<RenderVersion[]>(`/api/projects/${enc(id)}/versions`),
   restoreVersion: (id: string, versionId: string) =>
     request<{ project: Project; scriptChanged: boolean }>(`/api/projects/${enc(id)}/versions/${enc(versionId)}/restore`, { json: {} }),
   archiveProject: (id: string) => request<{ ok: true; archivedTo: string }>(`/api/projects/${enc(id)}/archive`, { json: {} }),
 
-  sendAvatar: (id: string, meta: Project) => request<{ ok: true }>(`/api/projects/${enc(id)}/send`, { json: meta }),
-  applyEdits: (id: string, meta: Project) => request<{ ok: true }>(`/api/projects/${enc(id)}/recaption`, { json: meta }),
-  createVariants: (id: string, meta: Project) => request<{ ok: true; ids: string[] }>(`/api/projects/${enc(id)}/variants`, { json: meta }),
+  sendAvatar: (id: string, meta: Project) => request<{ ok: true }>(`/api/projects/${enc(id)}/send`, { json: withCleared(meta) }),
+  applyEdits: (id: string, meta: Project) => request<{ ok: true }>(`/api/projects/${enc(id)}/recaption`, { json: withCleared(meta) }),
+  createVariants: (id: string, meta: Project) => request<{ ok: true; ids: string[] }>(`/api/projects/${enc(id)}/variants`, { json: withCleared(meta) }),
   uploadMusic: (file: File, info: { mood: string; title?: string; artist?: string }) =>
     request<{ ok: true; track?: MusicTrack }>(
       `/api/music/upload?name=${enc(file.name)}&mood=${enc(info.mood)}&title=${enc(info.title ?? "")}&artist=${enc(info.artist ?? "")}`,
@@ -79,22 +111,17 @@ export const api = {
   setBrollCategory: (file: string, category: string) => request<BrollClip>("/api/broll/clips/category", { json: { file, category } }),
   /** One streamed PUT per clip with upload progress; resolves with the server's record of the stored file. */
   uploadBroll: (file: File, category: string, onProgress: (fraction: number) => void, signal?: AbortSignal) =>
-    new Promise<{ ok: true; file: string; name: string; category: string }>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("PUT", `/api/broll/upload?name=${enc(file.name)}&category=${enc(category)}`);
-      xhr.setRequestHeader("Content-Type", "application/octet-stream");
-      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-      xhr.onerror = () => reject(new ApiError("Can't reach the dashboard server. Check that `pnpm dashboard` is running.", 0));
-      xhr.onabort = () => reject(new ApiError("Upload cancelled", 0));
-      xhr.onload = () => {
-        let data: unknown;
-        try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-        if (xhr.status >= 200 && xhr.status < 300) resolve(data as { ok: true; file: string; name: string; category: string });
-        else reject(new ApiError((data as { error?: string } | undefined)?.error ?? `Upload failed (${xhr.status})`, xhr.status));
-      };
-      signal?.addEventListener("abort", () => xhr.abort());
-      xhr.send(file);
-    }),
+    upload<{ ok: true; file: string; name: string; category: string }>(`/api/broll/upload?name=${enc(file.name)}&category=${enc(category)}`, file, onProgress, signal),
+  /** A finished video as a new project; resolves once it is prepared and its cuts are found. */
+  importVideo: (file: File, title: string, onProgress: (fraction: number) => void) =>
+    upload<Project>(`/api/import/upload?name=${enc(file.name)}&title=${enc(title)}`, file, onProgress),
+  importMetaAd: (adId: string) => request<{ projectId: string; existing: boolean }>("/api/import/meta", { json: { adId } }),
+  hookEnd: (id: string, source = "self") => request<{ ms: number; from: string; durationMs: number }>(`/api/projects/${enc(id)}/hook-end?source=${enc(source)}`),
+  addClip: (id: string, file: File, onProgress: (fraction: number) => void) =>
+    upload<{ source: string; durationMs: number; name: string }>(`/api/projects/${enc(id)}/clips?name=${enc(file.name)}`, file, onProgress),
+  newHook: (id: string, body: { bodyFromMs: number; hook: { project?: string; source?: string; inMs: number; outMs: number } }) =>
+    request<{ projectId: string; started: boolean }>(`/api/projects/${enc(id)}/new-hook`, { json: body }),
+  transcribe: (id: string) => request<{ project: Project; words: number }>(`/api/projects/${enc(id)}/transcribe`, { json: {} }),
   studioConfig: () => request<StudioConfig>("/api/studio-config"),
   avatars: (params: { page: number; q?: string; portrait?: boolean; gender?: string; ownership?: "public" | "private"; all?: boolean; avatarV?: boolean }) => {
     const search = new URLSearchParams({ page: String(params.page) });

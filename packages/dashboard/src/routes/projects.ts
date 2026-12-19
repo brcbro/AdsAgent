@@ -4,11 +4,11 @@ import path from "node:path";
 import type express from "express";
 import { cachedAvatars } from "../../../pipeline/src/avatar-catalog.js";
 import {
-  ADS_DIR, CAPTION_PRESETS, DATA_DIR, DEFAULT_MUSIC, MOTION_PRESETS, REPO_ROOT, SESSION_VIDEO_DIR, ProjectMetadata,
+  ADS_DIR, CAPTION_PRESETS, DATA_DIR, DEFAULT_MUSIC, MOTION_PRESETS, REPO_ROOT, SESSION_VIDEO_DIR, ProjectMetadata, captionExport, type WordTimestamp,
   exportBaseName, isApproved, savedAvatarClip, savedSourceClip,
 } from "@ai-ads/core";
 import {
-  approvedExportName, config, listProjects, listRenderVersions, loadMetadata, publishApproved, publishToVideoFolder, renderVersionFile,
+  approvedExportName, config, importedWords, listProjects, listRenderVersions, loadMetadata, publishApproved, publishToVideoFolder, renderVersionFile,
   saveMetadata, withdrawApproved,
 } from "@ai-ads/pipeline";
 
@@ -17,7 +17,7 @@ const DEFAULT_SCRIPT =
 
 export const PROJECT_ID = /^[A-Za-z0-9_-]+$/;
 /** Fields the pipeline owns; editor saves never overwrite them. */
-export const SERVER_FIELDS = ["status", "error", "outputFile", "createdAt", "approval", "renderedAt"] as const;
+export const SERVER_FIELDS = ["status", "error", "outputFile", "createdAt", "approval", "renderedAt", "renderedWith", "imported"] as const;
 
 /**
  * A client edit laid over the saved project: the URL decides the id and pipeline-owned fields keep
@@ -26,12 +26,21 @@ export const SERVER_FIELDS = ["status", "error", "outputFile", "createdAt", "app
 export function mergeClientMetadata(existing: Partial<ProjectMetadata>, body: unknown, id: string): Record<string, unknown> {
   const edits = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
   const merged: Record<string, unknown> = { ...existing, ...edits, id };
+  // The editor sends null for a setting that was cleared (JSON has no "undefined").
+  for (const key of Object.keys(edits)) if (edits[key] === null) delete merged[key];
   for (const field of SERVER_FIELDS) {
     if (existing[field] === undefined) delete merged[field];
     else merged[field] = existing[field];
   }
   merged.updatedAt = new Date().toISOString();
   if (!merged.music) merged.music = { ...DEFAULT_MUSIC };
+  // The start point belongs to one track: a new track gets its own (chosen by the renderer).
+  const music = merged.music as ProjectMetadata["music"];
+  if (music?.startOffsetMs !== undefined && existing.music?.file && music.file !== existing.music.file
+    && music.startOffsetMs === existing.music.startOffsetMs) {
+    const { startOffsetMs: _old, ...rest } = music;
+    merged.music = rest;
+  }
   return merged;
 }
 
@@ -101,8 +110,20 @@ function projectOrVideo(id: string): ProjectMetadata | null {
   return loadMetadata(id) ?? videoOnlyProject(id);
 }
 
-function withSourceClip(meta: ProjectMetadata) {
-  return { ...meta, hasSourceClip: !!savedSourceClip(meta.id, meta.videoFormat), approved: isApproved(meta), exportName: exportName(meta) };
+/** Whether the current video shows a presenter (or waveform) intro; undefined when that is not known. */
+export function renderHasPresenter(meta: ProjectMetadata): boolean | undefined {
+  if (meta.status !== "done") return undefined;
+  const cuts = (meta.renderedWith?.edit as ProjectMetadata["edit"])?.cuts;
+  if (cuts) return cuts.some((c) => c.kind === "talking_head");
+  if (meta.renderedWith) return meta.renderedWith.videoFormat !== "broll_voiceover";
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(ADS_DIR, meta.id, "beats.json"), "utf-8")) as { beats?: Array<{ kind?: string }> };
+    return saved.beats?.some((b) => b.kind === "talking_head");
+  } catch { return undefined; } // No saved cuts: an imported or very old video.
+}
+
+export function withSourceClip(meta: ProjectMetadata) {
+  return { ...meta, renderHasPresenter: renderHasPresenter(meta), hasSourceClip: !!savedSourceClip(meta.id, meta.videoFormat), approved: isApproved(meta), exportName: exportName(meta) };
 }
 
 /** Project metadata, caption presets and model settings (no credentials). */
@@ -249,8 +270,8 @@ export function registerProjectRoutes(app: express.Express): void {
     const { scriptDe: _script, avatar: _avatar, title: _title, videoFormat: _format, hookVariants: _hooks, ...presentation } = version.settings;
     const restored = ProjectMetadata.safeParse({
       // A restored render is a different video from the one approved: it needs its own approval.
-      ...meta, ...presentation, status: "done", error: undefined, outputFile: target, updatedAt: new Date().toISOString(),
-      renderedAt: new Date().toISOString(),
+      ...meta, ...presentation, edit: version.settings.edit, captionText: version.settings.captionText, overlays: version.settings.overlays, status: "done", error: undefined, outputFile: target, updatedAt: new Date().toISOString(),
+      renderedAt: new Date().toISOString(), renderedWith: version.settings,
     });
     if (!restored.success) return res.status(400).json({ error: "This version's settings are no longer valid" });
     saveMetadata(restored.data);
@@ -296,7 +317,7 @@ export function registerProjectRoutes(app: express.Express): void {
   app.get("/api/motion-presets", (_req, res) => { res.json(MOTION_PRESETS); });
 
   app.get("/api/caption-presets", (_req, res) => {
-    res.json(CAPTION_PRESETS);
+    res.json(CAPTION_PRESETS.map((p) => ({ ...p, export: captionExport(p) })));
   });
 
   // Display only model settings; credentials never leave the server.
@@ -319,21 +340,26 @@ export function registerProjectRoutes(app: express.Express): void {
   });
 
   app.get("/api/projects/:id/beats", (req, res) => {
-    const p = projectFile(req.params.id, "beats.json");
-    if (!p) return res.json({ introMs: 6000, beats: [] });
-    res.json(JSON.parse(fs.readFileSync(p, "utf-8")));
+    // The automatic cuts of the last plan; edited cuts are part of the project itself (meta.edit).
+    const p = path.join(ADS_DIR, req.params.id, "beats.json");
+    if (!fs.existsSync(p)) return res.json({ beats: [] });
+    try { res.json({ beats: (JSON.parse(fs.readFileSync(p, "utf-8")) as { beats?: unknown[] }).beats ?? [] }); }
+    catch { res.json({ beats: [] }); }
   });
 
   app.get("/api/projects/:id/caption-preview", (req, res) => {
     if (!PROJECT_ID.test(req.params.id)) return res.status(400).json({ error: "Invalid project id" });
     const dir = path.join(ADS_DIR, req.params.id);
+    // An imported video has words only once it was transcribed; the live preview works without them.
+    if (loadMetadata(req.params.id)?.imported) return res.json({ words: importedWords(req.params.id) });
     // The saved source: the presenter clip, or the voiceover's black frame for "B-roll + voiceover".
     const video = savedSourceClip(req.params.id, loadMetadata(req.params.id)?.videoFormat) ?? path.join(dir, "main.mp4");
     const props = path.join(dir, "out", "render.props.json");
     if (!fs.existsSync(video) || !fs.existsSync(props)) return res.status(404).json({ error: "The source video or caption timings are unavailable for this project." });
     try {
-      const data = JSON.parse(fs.readFileSync(props, "utf8")) as { segments?: Array<{ words?: Array<{ word: string; startMs: number; endMs: number }> }> };
-      const words = data.segments?.[0]?.words;
+      const data = JSON.parse(fs.readFileSync(props, "utf8")) as { segments?: Array<{ words?: WordTimestamp[]; voiceWords?: WordTimestamp[] }> };
+      // The words as spoken; corrections are part of the project (meta.captionText).
+      const words = data.segments?.[0]?.voiceWords ?? data.segments?.[0]?.words;
       if (!words?.length) return res.status(404).json({ error: "Caption timings are unavailable for this project." });
       res.json({ words });
     } catch { res.status(500).json({ error: "Could not read caption timings." }); }

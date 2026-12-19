@@ -109,6 +109,6 @@ test("music is grouped by style, the tone suggests one, and licensed tracks can 
   await page.getByLabel("Title").fill("Breathe");
   await page.getByRole("button", { name: "Add track" }).click();
   await expect.poll(() => api.calls.find((c) => c.method === "PUT" && c.path === "/api/music/upload")).toBeTruthy();
-  await saved(page);
-  expect(lastSave("proj_draft")?.music).toMatchObject({ file: "data/music/wellness--Breathe.mp3" });
+  // "All changes saved" can still be showing from before the upload, so wait for the save itself.
+  await expect.poll(() => lastSave("proj_draft")?.music).toMatchObject({ file: "data/music/wellness--Breathe.mp3" });
 });

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FileText, Film, RectangleHorizontal, RectangleVertical, Sparkles, UserRound } from "lucide-react";
+import { FileText, Film, Sparkles, Upload, UserRound } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { titleFromScript } from "@/lib/format";
 import { usePrefs } from "@/lib/prefs";
@@ -10,6 +10,8 @@ import { keys, usePresets } from "@/lib/queries";
 import type { AspectRatio, Project, VideoFormat } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { ImportVideoForm } from "./ImportVideoForm";
+import { ASPECT_OPTIONS } from "./aspects";
 import { Hint, Input, Label, Segmented, Select, Textarea } from "@/components/ui/primitives";
 
 const SAMPLE_SCRIPT = "Trading ohne System ist wie Fahren ohne Lenkrad — irgendwann crasht es. In unserem Training lernst du Schritt für Schritt, wie echte Profis denken und handeln. Klare Regeln, Risikomanagement, diszipliniertes Handeln. Kein Hype — nur Methodik, die funktioniert. Melde dich an und starte heute mit Struktur statt Bauchgefühl.";
@@ -28,6 +30,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [format, setFormat] = useState<VideoFormat>("avatar_broll");
   const [concept, setConcept] = useState("");
   const [creating, setCreating] = useState(false);
+  const [source, setSource] = useState<"script" | "video">("script");
 
   useEffect(() => {
     if (!open) return;
@@ -37,7 +40,15 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
     setStart("blank");
     setFormat("avatar_broll");
     setConcept("");
+    setSource("script");
   }, [open, prefs.defaultAspectRatio, prefs.defaultPresetId]);
+
+  function opened(project: Project) {
+    client.setQueryData<Project[]>(keys.projects, (list) => [project, ...(list ?? [])]);
+    client.setQueryData(keys.project(project.id), project);
+    onOpenChange(false);
+    navigate(`/studio/${project.id}`);
+  }
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -54,10 +65,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
         videoFormat: format,
         ...(concept.trim() ? { creativeStrategy: { concept: concept.trim() } } : {}),
       });
-      client.setQueryData<Project[]>(keys.projects, (list) => [project, ...(list ?? [])]);
-      client.setQueryData(keys.project(project.id), project);
-      onOpenChange(false);
-      navigate(`/studio/${project.id}`);
+      opened(project);
     } catch (err) {
       toast.error("Couldn't create the project", { description: errorMessage(err) });
     } finally {
@@ -68,16 +76,28 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      // An upload in progress is not thrown away by a stray click outside.
+      onOpenChange={(o) => { if (o || !creating) onOpenChange(o); }}
       title="New video"
-      description="Set the basics — everything can be changed later."
+      description={source === "script" ? "Set the basics — everything can be changed later." : "Edit an ad or clip you already have."}
       size="sm"
       footer={<>
-        <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
-        <Button variant="primary" type="submit" form="new-project" loading={creating}>Create video</Button>
+        <Button variant="secondary" disabled={creating} onClick={() => onOpenChange(false)}>Cancel</Button>
+        <Button variant="primary" type="submit" form="new-project" loading={creating}>{source === "script" ? "Create video" : "Import video"}</Button>
       </>}
     >
-      <form id="new-project" onSubmit={create} className="space-y-5">
+      <Segmented<"script" | "video">
+        label="Start from"
+        className="mb-5 w-full"
+        value={source}
+        disabled={creating}
+        onChange={setSource}
+        options={[
+          { value: "script", label: <><FileText /> A script</> },
+          { value: "video", label: <><Upload /> A finished video</> },
+        ]}
+      />
+      {source === "video" ? <ImportVideoForm id="new-project" onBusy={setCreating} onDone={opened} /> : <form id="new-project" onSubmit={create} className="space-y-5">
         <div>
           <Label htmlFor="np-name" hint="Optional">Name</Label>
           <Input id="np-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Trading FOMO — Hook A" maxLength={120} />
@@ -90,10 +110,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
             className="w-full"
             value={aspect}
             onChange={setAspect}
-            options={[
-              { value: "9:16", label: <><RectangleVertical /> Vertical 9:16</> },
-              { value: "16:9", label: <><RectangleHorizontal /> Horizontal 16:9</> },
-            ]}
+            options={ASPECT_OPTIONS}
           />
         </div>
         <div>
@@ -133,7 +150,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
             {presets.map((p) => <option key={p.id} value={p.id}>{p.name} — {p.mode === "word" ? "word by word" : "phrase"}</option>)}
           </Select>
         </div>
-      </form>
+      </form>}
     </Dialog>
   );
 }

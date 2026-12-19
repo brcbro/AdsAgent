@@ -48,7 +48,7 @@ export function buildHookVariants(
     const label = hookLabel(index);
     const {
       status: _s, error: _e, outputFile: _o, createdAt: _c, updatedAt: _u, hookVariants: _h, variantOf: _v, variantLabel: _l,
-      approval: _a, renderedAt: _r,
+      approval: _a, renderedAt: _r, renderedWith: _w, edit: _cuts, captionText: _captions,
       ...shared
     } = parent;
     return ProjectMetadata.parse({

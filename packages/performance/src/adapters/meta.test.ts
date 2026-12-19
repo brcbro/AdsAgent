@@ -87,3 +87,19 @@ test("Rate-limit errors are retried after a pause, other errors are not", async 
   const accounts = await meta.listAccounts();
   assert.equal(accounts[0].name, "ok"); assert.deepEqual(waits, [30_000, 60_000]);
 });
+
+test("an ad's video comes from the ad account's library; the Page copy is only the fallback", async () => {
+  const asked: string[] = [];
+  const adapter = (creative: object, readable: string[]) => new MetaAdapter({ accessToken: "t", apiVersion: "v1", accountIds: [], conversionActions: [] } as never, (async (input: URL) => {
+    const id = input.pathname.split("/").at(-1)!;
+    asked.push(id);
+    if (id === "1") return Response.json({ creative });
+    return readable.includes(id) ? Response.json({ source: `https://x.fbcdn.net/${id}.mp4` }) : Response.json({ error: { message: "no permission", code: 10 } }, { status: 400 });
+  }) as never);
+  const both = { video_id: "page", object_story_spec: { video_data: { video_id: "library" } } };
+  assert.equal(await adapter(both, ["library"]).fetchCreativeVideoUrl("meta:1"), "https://x.fbcdn.net/library.mp4");
+  assert.deepEqual(asked, ["1", "library"]);
+  assert.equal(await adapter(both, ["page"]).fetchCreativeVideoUrl("meta:1"), "https://x.fbcdn.net/page.mp4");
+  await assert.rejects(adapter(both, []).fetchCreativeVideoUrl("meta:1"), /no permission/);
+  assert.equal(await adapter({}, []).fetchCreativeVideoUrl("meta:1"), null);
+});

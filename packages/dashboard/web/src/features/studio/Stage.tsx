@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { SafeImage } from "@/components/ui/safe-image";
 import { toast } from "sonner";
-import { AlertTriangle, CircleCheck, Copy, Download, MessageSquareWarning, ShieldCheck, FileText, History, Link2, MoveVertical, RectangleHorizontal, RectangleVertical, RotateCw, Square, UserRound, Wand2 } from "lucide-react";
+import { Undo2, Redo2, AlertTriangle, CircleCheck, Copy, Download, MessageSquareWarning, ShieldCheck, FileText, History, Link2, MoveVertical, RotateCw, Square, UserRound, Wand2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, exportUrl, videoUrl } from "@/lib/api";
 import { cn, dateTime, PROJECT_STATUS } from "@/lib/format";
@@ -8,14 +9,16 @@ import { copyText } from "@/lib/hooks";
 import { keys, usePresets } from "@/lib/queries";
 import { Dialog } from "@/components/ui/dialog";
 import type { AspectRatio } from "@/lib/types";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { Menu } from "@/components/ui/menu";
 import { Badge, EmptyState, Hint, Input, Label, Segmented, Textarea } from "@/components/ui/primitives";
 import { Tip } from "@/components/ui/tooltip";
 import { useStudio } from "./studio-context";
+import { ASPECT_OPTIONS, aspectCss } from "./aspects";
 import { VersionsDialog } from "./VersionsDialog";
 import { VideoPlayer } from "./VideoPlayer";
 import { RenderProgress } from "./RenderProgress";
+import { changesSinceRender, losesPresenter } from "./renderChanges";
 
 export function Stage() {
   const { project, draft, adjustingCaptions, setAdjustingCaptions } = useStudio();
@@ -32,6 +35,10 @@ export function Stage() {
             <Badge tone={status.tone} dot pulse={draft.busy}>{status.label}</Badge>
           </div>
         </div>
+        <div className="flex">
+          <IconButton label="Undo (Ctrl+Z)" size="icon-sm" disabled={!draft.canUndo} onClick={draft.undo}><Undo2 /></IconButton>
+          <IconButton label="Redo (Ctrl+Shift+Z)" size="icon-sm" disabled={!draft.canRedo} onClick={draft.redo}><Redo2 /></IconButton>
+        </div>
         <Tip content="Video format for the next render">
           <span>
             <Segmented<AspectRatio>
@@ -40,14 +47,11 @@ export function Stage() {
               value={aspect}
               disabled={draft.busy}
               onChange={(v) => draft.update({ aspectRatio: v })}
-              options={[
-                { value: "9:16", label: <><RectangleVertical /> 9:16</>, title: "Vertical — Reels, TikTok, Stories" },
-                { value: "16:9", label: <><RectangleHorizontal /> 16:9</>, title: "Horizontal — feed and YouTube" },
-              ]}
+              options={ASPECT_OPTIONS}
             />
           </span>
         </Tip>
-        {done && (
+        {done && draft.draft?.captions?.presetId !== "none" && (
           <Button
             size="sm"
             variant={adjustingCaptions ? "primary" : "secondary"}
@@ -62,12 +66,35 @@ export function Stage() {
         <ExportMenu />
       </div>
 
+      <OutOfDateNotice />
       <div className="relative flex min-h-0 flex-1 p-3 sm:p-4">
         <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-xl bg-stage shadow-md ring-1 ring-black/5">
           <StageBody />
         </div>
       </div>
     </section>
+  );
+}
+
+/** Says when the video on screen no longer matches the settings, and warns before a render would drop the presenter. */
+function OutOfDateNotice() {
+  const { project, draft } = useStudio();
+  if (draft.busy) return null;
+  if (losesPresenter(project, draft.draft)) {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-warning/30 bg-warning-subtle px-4 py-2 text-sm text-fg">
+        <AlertTriangle className="size-4 shrink-0 text-warning" aria-hidden />
+        <span className="min-w-0 flex-1">This video shows a presenter, but the format is set to <strong className="font-semibold">B-roll + voiceover</strong>. The next render will replace the presenter with B-roll.</span>
+        <Button size="sm" variant="secondary" onClick={() => draft.update({ videoFormat: "avatar_broll" })}>Keep the presenter</Button>
+      </div>
+    );
+  }
+  const changes = changesSinceRender(project, draft.draft);
+  if (!changes.length) return null;
+  return (
+    <div role="status" className="border-b border-line bg-subtle px-4 py-2 text-sm text-fg-secondary">
+      Edited since this render: {changes.join(", ")}. Render again to see it in the video.
+    </div>
   );
 }
 
@@ -104,12 +131,13 @@ function StageBody() {
       <div className="m-auto flex h-full w-full flex-col items-center justify-center gap-4 p-6" style={{ containerType: "size" }}>
         <div
           className="overflow-hidden rounded-lg bg-black shadow-lg ring-1 ring-white/10"
-          style={{ aspectRatio: aspect === "9:16" ? "9 / 16" : "16 / 9", height: aspect === "9:16" ? "min(78cqh, 640px)" : undefined, width: aspect === "16:9" ? "min(86cqw, 900px)" : undefined }}
+          style={{ aspectRatio: aspectCss(aspect), height: aspect !== "16:9" ? "min(78cqh, 640px)" : undefined, width: aspect === "16:9" ? "min(86cqw, 900px)" : undefined }}
         >
-          <img src={avatarImage} alt={`${draft.draft?.avatar?.name ?? "Avatar"} preview`} className="size-full object-cover" />
+          <SafeImage src={avatarImage} alt={`${draft.draft?.avatar?.name ?? "Avatar"} preview`} className="size-full object-cover"
+            fallback={<div className="grid size-full place-items-center text-white/40"><UserRound className="size-10" aria-hidden /></div>} />
         </div>
         <p className="text-sm text-white/60">
-          {aspect === "9:16" ? "Vertical 9:16" : "Horizontal 16:9"} · {draft.draft?.avatar?.name} — ready for <span className="text-white">{actions.copy(actions.primary).label}</span>
+          {aspect} · {draft.draft?.avatar?.name} — ready for <span className="text-white">{actions.copy(actions.primary).label}</span>
         </p>
       </div>
     );

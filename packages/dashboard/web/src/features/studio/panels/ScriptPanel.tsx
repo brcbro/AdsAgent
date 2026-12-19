@@ -10,11 +10,16 @@ import type { VideoFormat } from "@/lib/types";
 import { Tip } from "@/components/ui/tooltip";
 import { useStudio } from "../studio-context";
 import { HookSection, keepHook, useHookParts } from "./HookSection";
+import { ImportedPanel } from "./ImportedPanel";
 import { StrategySection } from "./StrategySection";
 
 const TARGET = { min: 20, max: 30 };
 
 export function ScriptPanel() {
+  return useStudio().project.imported ? <ImportedPanel /> : <ScriptEditor />;
+}
+
+function ScriptEditor() {
   const { project, draft } = useStudio();
   const navigate = useNavigate();
   const d = draft.draft!;
