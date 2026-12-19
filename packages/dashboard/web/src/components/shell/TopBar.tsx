@@ -45,11 +45,12 @@ export function TopBar() {
             aria-label={label}
             title={label}
             className={({ isActive }) => cn(
-              "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap transition-all duration-150 max-sm:h-10 max-sm:flex-col max-sm:justify-center max-sm:gap-0.5 max-sm:px-1 max-sm:text-[11px] max-[24rem]:px-0.5 max-[24rem]:text-[10px] lg:px-3",
+              "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm sm:max-md:px-1.5 sm:max-md:text-xs font-medium whitespace-nowrap transition-all duration-150 max-sm:h-10 max-sm:flex-col max-sm:justify-center max-sm:gap-0.5 max-sm:px-1 max-sm:text-[11px] max-[24rem]:px-0.5 max-[24rem]:text-[10px] lg:px-3",
               isActive ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg",
             )}
           >
-            <Icon className="size-4" aria-hidden />
+            {/* Between phone and desktop the five labels need the icons' room. */}
+            <Icon className="size-4 sm:max-lg:hidden" aria-hidden />
             <span>{label}</span>
             {to === "/autopilot" && waiting > 0 && (
               <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold text-accent-fg max-sm:absolute max-sm:top-0 max-sm:right-0" aria-label={`${waiting} waiting for you`}>{waiting}</span>

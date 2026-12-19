@@ -109,13 +109,15 @@ test("a round shows what to do on Meta, then which hook won", async ({ page }) =
   expect(api.calls.some((c) => c.path === "/api/autopilot/learn")).toBe(false);
 });
 
-test("the page and its navigation fit a phone", async ({ page }) => {
+test("the page and its navigation fit every width, from a small phone to a desktop", async ({ page }) => {
   const api = await mockApi(page);
   Object.assign(api.data.autopilot, { setup, briefs: [autopilotBrief()] });
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/autopilot");
   await expect(page.getByTestId("brief-review")).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-  const last = (await page.getByRole("button", { name: "Settings", exact: true }).boundingBox())!;
-  expect(last.x + last.width).toBeLessThanOrEqual(390);
+  for (const width of [360, 390, 640, 700, 768, 814, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `page at ${width}px`).toBeLessThanOrEqual(0);
+    const last = (await page.getByRole("button", { name: "Settings", exact: true }).boundingBox())!;
+    expect(last.x + last.width, `Settings at ${width}px`).toBeLessThanOrEqual(width);
+  }
 });
