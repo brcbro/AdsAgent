@@ -226,3 +226,18 @@ select.select-chevron {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The video typefaces, the same files the renderer uses (core/src/fontFaces.ts). Loaded only when a preview needs them. */
+@font-face { font-family: "Arimo"; font-weight: 400; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/Arimo-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Arimo"; font-weight: 700; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/Arimo-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Arimo"; font-weight: 400; font-style: italic; font-display: swap; src: url("../../../core/assets/fonts/Arimo-Italic.ttf") format("truetype"); }
+@font-face { font-family: "Arimo"; font-weight: 700; font-style: italic; font-display: swap; src: url("../../../core/assets/fonts/Arimo-BoldItalic.ttf") format("truetype"); }
+@font-face { font-family: "Gelasio"; font-weight: 400; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/Gelasio-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Gelasio"; font-weight: 700; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/Gelasio-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Gelasio"; font-weight: 400; font-style: italic; font-display: swap; src: url("../../../core/assets/fonts/Gelasio-Italic.ttf") format("truetype"); }
+@font-face { font-family: "Gelasio"; font-weight: 700; font-style: italic; font-display: swap; src: url("../../../core/assets/fonts/Gelasio-BoldItalic.ttf") format("truetype"); }
+@font-face { font-family: "Poppins"; font-weight: 400; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/Poppins-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Poppins"; font-weight: 700; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/Poppins-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Poppins"; font-weight: 700; font-style: italic; font-display: swap; src: url("../../../core/assets/fonts/Poppins-BoldItalic.ttf") format("truetype"); }
+@font-face { font-family: "Anton"; font-weight: 400; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/Anton-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Archivo Black"; font-weight: 400; font-style: normal; font-display: swap; src: url("../../../core/assets/fonts/ArchivoBlack-Regular.ttf") format("truetype"); }

@@ -3,7 +3,7 @@
  * use this file, so the preview shows an overlay exactly when the export does.
  */
 
-export const OVERLAY_FONTS = ["Arial", "Arial Black", "Impact", "Georgia"] as const;
+export const OVERLAY_FONTS = ["Arial", "Arial Black", "Impact", "Georgia", "Poppins"] as const;
 export type OverlayFont = (typeof OVERLAY_FONTS)[number];
 
 export type OverlayTiming =

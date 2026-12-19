@@ -9,8 +9,8 @@ import { Badge, Kbd } from "../ui/primitives";
 import { useShell } from "./shell-context";
 
 const NAV = [
-  { to: "/studio", label: "Studio", icon: Clapperboard },
-  { to: "/agent", label: "Agent", icon: Bot },
+  { to: "/studio", label: "Videos", icon: Clapperboard },
+  { to: "/agent", label: "AI Agent", icon: Bot },
   { to: "/library", label: "Library", icon: Library },
   { to: "/performance", label: "Performance", icon: BarChart3 },
 ];
@@ -23,8 +23,8 @@ export function TopBar() {
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
   return (
-    <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur sm:gap-3 sm:px-4">
-      <NavLink to="/studio" className="flex shrink-0 items-center gap-2.5 rounded-md pr-2" aria-label="Ad Factory Studio home">
+    <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur max-sm:gap-1 max-sm:px-2 sm:gap-3 sm:px-4">
+      <NavLink to="/studio" className="flex shrink-0 items-center gap-2.5 rounded-md sm:pr-2" aria-label="Ad Factory Studio home">
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg shadow-sm">
           <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden><path d="M8 5.5v13l10.5-6.5z" /></svg>
         </span>
@@ -41,12 +41,12 @@ export function TopBar() {
             aria-label={label}
             title={label}
             className={({ isActive }) => cn(
-              "relative inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-sm font-medium transition-all duration-150 md:px-3",
+              "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap transition-all duration-150 max-sm:h-10 max-sm:flex-col max-sm:justify-center max-sm:gap-0.5 max-sm:px-1 max-sm:text-[11px] lg:px-3",
               isActive ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg",
             )}
           >
             <Icon className="size-4" aria-hidden />
-            <span className="hidden md:inline">{label}</span>
+            <span>{label}</span>
             {to === "/agent" && activeJobs > 0 && (
               <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold text-accent-fg" aria-label={`${activeJobs} active jobs`}>
                 {activeJobs}
@@ -56,7 +56,7 @@ export function TopBar() {
         ))}
       </nav>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 max-sm:gap-0">
         <RenderStatusPill />
         <button
           type="button"
@@ -90,6 +90,8 @@ function RenderStatusPill() {
   const project = projects?.find((p) => p.id === status.data?.projectId);
 
   const tone = offline ? "danger" : rendering ? "accent" : "success";
+  // Nothing to say while all is well: each video shows its own state.
+  if (!offline && !rendering) return null;
   const label = offline ? "Offline" : rendering ? "Rendering" : "Ready";
 
   return (

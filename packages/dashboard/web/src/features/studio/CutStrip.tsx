@@ -59,7 +59,8 @@ export function CutStrip({ cuts, durationMs, clips, timeMs, edited, canShowPrese
   const name = (c: Cut) => (c.kind === "broll" ? clipTitle(clips.get(c.clip ?? "")?.name ?? c.clip?.split(/[\\/]/).at(-1) ?? "B-roll") : sourceName);
 
   return (
-    <section aria-label="Cuts" className="border-t border-white/10 bg-stage-raised px-3 pt-2 pb-2.5 text-white">
+    <section aria-label="Timeline" className="border-t border-white/10 bg-stage-raised px-3 pt-2 pb-2.5 text-white">
+      <div className="mb-1.5 flex items-baseline gap-2 text-xs"><h2 className="font-semibold">Timeline</h2><span className="truncate text-white/60 max-sm:hidden">Click a shot to change it. Drag the line between two shots to move the cut.</span></div>
       <div ref={bar} className="relative h-12 touch-none select-none" data-testid="cut-bar">
         {cuts.map((c, i) => {
           const image = c.kind === "broll" ? clips.get(c.clip ?? "")?.previewUrl : undefined;
@@ -121,7 +122,7 @@ export function CutStrip({ cuts, durationMs, clips, timeMs, edited, canShowPrese
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
         <span className="mr-1 min-w-0 max-w-60 truncate text-white/80" data-testid="selected-cut" title={name(cut)}>
-          <strong className="font-semibold text-white">Cut {selected + 1} of {cuts.length}</strong> · {name(cut)}
+          <strong className="font-semibold text-white">Shot {selected + 1} of {cuts.length}</strong> · {name(cut)}
         </span>
         <Button size="sm" variant="on-dark" disabled={disabled} onClick={() => setPicking(selected)}><Film /> {cut.kind === "broll" ? "Change clip" : "Use B-roll"}</Button>
         {cut.kind === "broll" && canShowPresenter && (

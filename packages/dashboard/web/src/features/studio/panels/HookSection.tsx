@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Copy, Plus, X } from "lucide-react";
 import { spokenSeconds } from "@/lib/format";
 import { MAX_HOOKS } from "@/lib/types";
 import { Button, IconButton } from "@/components/ui/button";
+import { DisabledReason } from "@/components/ui/button";
 import { Hint, Label, Section, Textarea } from "@/components/ui/primitives";
 
 const hookLetter = (i: number) => String.fromCharCode(65 + i);
@@ -62,79 +63,67 @@ export function useHookParts(script: string, savedHook: string | undefined, setS
 }
 
 /**
- * Hook = what the presenter says on screen; the body plays over B-roll in the same voice. Alternative hooks
- * (B, C, …) share the body: "Create hook variants" renders one video per hook.
+ * The hook is the start of the script; the presenter says it on screen and B-roll takes over after it. Other hooks
+ * share the rest of the script: each gets its own video.
  */
-export function HookSection({ parts, onChange, speed, variants, onVariantsChange, voiceover, isVariant }: {
+export function HookSection({ parts, onChange, speed, variants, onVariantsChange, voiceover, isVariant, create }: {
   parts: HookParts; onChange: (p: HookParts) => void; speed: number;
   variants: string[]; onVariantsChange: (v: string[]) => void; voiceover?: boolean; isVariant?: boolean;
+  create: { label: string; reason: string | null; loading: boolean; run: () => void };
 }) {
   const { hook, rest } = parts;
+  const [editing, setEditing] = useState(false);
   const setVariant = (i: number, text: string) => onVariantsChange(variants.map((v, k) => (k === i ? text.replace(/\s*\n\s*/g, " ") : v)));
   return (
-    <Section
-      title={voiceover ? "Hooks and body" : "Hooks and B-roll"}
-      description={voiceover
-        ? "The hook opens the video; the body follows. Add alternative hooks to test them: each hook gets its own video with the same body."
-        : "The presenter is on screen for the hook. When it ends, B-roll takes over while the same HeyGen voice speaks the body. Add alternative hooks to test them: each gets its own video with the same body."}
-    >
-      <div>
-        <Label htmlFor="hook-text" hint={hook.trim() ? `≈ ${spokenSeconds(hook, speed).toFixed(1)} s` : undefined}>
-          {variants.length ? "Hook A" : "Hook"}{voiceover ? "" : " — presenter on screen"}
-        </Label>
-        <Textarea
-          id="hook-text"
-          lang="de"
-          rows={2}
-          spellCheck={false}
-          value={hook}
-          placeholder="Erster Satz: der Hook, den der Presenter spricht."
-          onChange={(e) => onChange({ hook: e.target.value.replace(/\s*\n\s*/g, " "), rest })}
-        />
-        {!voiceover && <Hint>The presenter hands over to B-roll right after the last word of the hook, in the pause of the real HeyGen voice.</Hint>}
-      </div>
-      {variants.map((v, i) => (
-        <div key={i}>
-          <div className="flex items-start gap-1.5">
-            <div className="min-w-0 flex-1">
-              <Label htmlFor={`hook-variant-${i}`} hint={v.trim() ? `≈ ${spokenSeconds(v, speed).toFixed(1)} s` : undefined}>Hook {hookLetter(i + 1)}</Label>
-              <Textarea
-                id={`hook-variant-${i}`}
-                lang="de"
-                rows={2}
-                spellCheck={false}
-                value={v}
-                maxLength={400}
-                placeholder="Alternativer Hook für denselben Body."
-                onChange={(e) => setVariant(i, e.target.value)}
-              />
+    <>
+      <Section
+        title="Hook"
+        description={voiceover ? "The first words people hear." : "The first words. The presenter says them on screen, then B-roll takes over."}
+        actions={<Button size="sm" variant="ghost" aria-expanded={editing} onClick={() => setEditing(!editing)}>{editing ? "Done" : "Change hook"}</Button>}
+      >
+        {editing ? (
+          <>
+            <div>
+              <Label htmlFor="hook-text" hint={hook.trim() ? `about ${spokenSeconds(hook, speed).toFixed(1)} s` : undefined}>Hook</Label>
+              <Textarea id="hook-text" lang="de" rows={2} spellCheck={false} value={hook} placeholder="Erster Satz: der Hook."
+                onChange={(e) => onChange({ hook: e.target.value.replace(/\s*\n\s*/g, " "), rest })} />
             </div>
-            <IconButton label={`Remove hook ${hookLetter(i + 1)}`} size="icon-sm" className="mt-6" onClick={() => onVariantsChange(variants.filter((_, k) => k !== i))}>
-              <X />
-            </IconButton>
+            <div>
+              <Label htmlFor="rest-text" hint={rest.trim() ? `about ${spokenSeconds(rest, speed).toFixed(1)} s` : undefined}>After the hook</Label>
+              <Textarea id="rest-text" lang="de" rows={4} spellCheck={false} value={rest} placeholder="Der Rest des Skripts." onChange={(e) => onChange({ hook, rest: e.target.value })} />
+            </div>
+            <Hint>Move words between the two boxes to change where the hook ends.</Hint>
+          </>
+        ) : (
+          <blockquote className="border-l-2 border-accent pl-3 text-sm text-fg" lang="de" data-testid="hook-quote">
+            {hook || "—"} <span className="tabular text-xs whitespace-nowrap text-fg-muted">about {spokenSeconds(hook, speed).toFixed(1)} s</span>
+          </blockquote>
+        )}
+      </Section>
+
+      <Section title="Test other hooks" description={isVariant ? undefined : "Same video, different opening. Each hook becomes its own video."}>
+        {isVariant && <Hint>This video is already a hook test. Add or change hooks on the original video.</Hint>}
+        {variants.map((v, i) => (
+          <div key={i} className="flex items-start gap-1.5">
+            <div className="min-w-0 flex-1">
+              <Label htmlFor={`hook-variant-${i}`} hint={v.trim() ? `about ${spokenSeconds(v, speed).toFixed(1)} s` : undefined}>Hook {hookLetter(i + 1)}</Label>
+              <Textarea id={`hook-variant-${i}`} lang="de" rows={2} spellCheck={false} value={v} maxLength={400} placeholder="Ein anderer Hook für denselben Rest."
+                onChange={(e) => setVariant(i, e.target.value)} />
+            </div>
+            <IconButton label={`Remove hook ${hookLetter(i + 1)}`} size="icon-sm" className="mt-6" onClick={() => onVariantsChange(variants.filter((_, k) => k !== i))}><X /></IconButton>
           </div>
-        </div>
-      ))}
-      {isVariant ? (
-        <Hint>This video is a hook variant. Add or change hooks on the original project.</Hint>
-      ) : variants.length < MAX_HOOKS - 1 && (
-        <Button size="sm" variant="secondary" className="w-full" onClick={() => onVariantsChange([...variants, ""])}>
-          <Plus /> Add another hook ({hookLetter(variants.length + 1)})
-        </Button>
-      )}
-      {variants.some((v) => v.trim()) && <Hint>Use “Create hook variants” below to render one video per hook.</Hint>}
-      <div>
-        <Label htmlFor="rest-text" hint={rest.trim() ? `≈ ${spokenSeconds(rest, speed).toFixed(1)} s` : undefined}>After the hook — over B-roll</Label>
-        <Textarea
-          id="rest-text"
-          lang="de"
-          rows={4}
-          spellCheck={false}
-          value={rest}
-          placeholder="Der Rest des Skripts, gesprochen über B-Roll."
-          onChange={(e) => onChange({ hook, rest: e.target.value })}
-        />
-      </div>
-    </Section>
+        ))}
+        {!isVariant && variants.length < MAX_HOOKS - 1 && (
+          <Button size="sm" variant="secondary" className="w-full" onClick={() => onVariantsChange([...variants, ""])}>
+            <Plus /> Add hook {hookLetter(variants.length + 1)}
+          </Button>
+        )}
+        {!isVariant && variants.some((v) => v.trim()) && (
+          <DisabledReason reason={create.reason} className="w-full">
+            <Button variant="secondary" className="w-full" disabled={!!create.reason} loading={create.loading} onClick={create.run}><Copy /> {create.label}</Button>
+          </DisabledReason>
+        )}
+      </Section>
+    </>
   );
 }

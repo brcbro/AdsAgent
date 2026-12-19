@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { CAPTION_PRESETS, ProjectMetadata, captionExport, getCaptionPreset, type Beat } from "@ai-ads/core";
+import { CAPTION_PRESETS, FONTS_DIR, FONT_FACES, ProjectMetadata, captionExport, getCaptionPreset, type Beat } from "@ai-ads/core";
 import { mergeClientMetadata, renderHasPresenter } from "../../dashboard/src/routes/projects.js";
 import { assignSemanticBroll, type BrollCatalogEntry } from "./broll-match.js";
 import { buildAss } from "./ffmpeg-render.js";
@@ -87,7 +87,7 @@ test("word styles export their signature colour", () => {
   assert.equal(color("karaoke-yellow"), "#FFEB3B");
   assert.equal(color("capcut-orange"), "#FF6B35");
   assert.equal(color("gold-luxury"), "#FFD700");
-  assert.match(buildAss(words, getCaptionPreset("capcut-orange"), 1920), /Style: Pop,Arial Black,48,&H00356BFF,/);
+  assert.match(buildAss(words, getCaptionPreset("capcut-orange"), 1920), /Style: Pop,Archivo Black,48,&H00356BFF,/);
 });
 
 test("phrase styles group words as designed and highlight the spoken word without gaps", () => {
@@ -106,4 +106,15 @@ test("every preset produces a valid style line", () => {
     assert.ok(!/undefined|NaN/.test(ass), p.id);
     for (const line of ass.split("\n").filter((l) => l.startsWith("Style:"))) assert.equal(line.split(",").length, 23, p.id);
   }
+});
+
+test("every typeface ships with the app, with its licence", () => {
+  const files = fs.readdirSync(FONTS_DIR);
+  for (const [name, face] of Object.entries(FONT_FACES)) {
+    const file = face.family.replace(/\s/g, "");
+    assert.ok(files.some((f) => f.startsWith(`${file}-`) && f.endsWith(".ttf")), `${name} → ${face.family}`);
+    assert.ok(files.includes(`OFL-${file.toLowerCase()}.txt`), `${face.family} licence`);
+  }
+  for (const p of CAPTION_PRESETS) assert.ok(Object.values(FONT_FACES).some((f) => f.family === captionExport(p).family), p.id);
+  assert.equal(captionExport(getCaptionPreset("poppins-bold-italic-pop")).family, "Poppins");
 });

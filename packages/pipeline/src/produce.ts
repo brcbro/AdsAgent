@@ -156,7 +156,7 @@ export async function runProduce(
   // Claims are checked before anything is generated or paid for.
   // An imported video's script is a transcript of what it already says; only text added here is checked.
   if (!meta.imported) assertScriptCompliant(meta.scriptDe);
-  if (meta.imported && !options.skipHeygen) throw new Error("This is an imported video: it has no presenter or voice to create. Use Apply edits.");
+  if (meta.imported && !options.skipHeygen) throw new Error("This is an imported video: it has no presenter or voice to create. Use Update video.");
   checkOverlays(meta);
 
   const dir = ensureDir(adDir(meta.id));
@@ -396,7 +396,7 @@ export async function runProduce(
   return meta;
 }
 
-/** A black picture carrying the narration: the voiceover video's source, reused by Apply edits. */
+/** A black picture carrying the narration: the voiceover video's source, reused by Update video. */
 async function buildVoiceoverSource(meta: ProjectMetadata, audioPath: string): Promise<string> {
   const out = voiceoverClipPath(meta.id);
   const { width, height } = overlayFrame(meta.aspectRatio);

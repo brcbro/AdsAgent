@@ -7,7 +7,7 @@ import { keys, useBroll, useRenderStatus, useStudioConfig } from "@/lib/queries"
 import type { Project } from "@/lib/types";
 import { useConfirm } from "@/components/ui/dialog";
 import type { DraftApi } from "./useProjectDraft";
-import { losesPresenter } from "./renderChanges";
+import { losesPresenter, needsNewRecording } from "./renderChanges";
 
 export type RenderAction = "avatar" | "variants" | "apply";
 type ActionCopy = { label: string; short: string; description: string };
@@ -20,18 +20,18 @@ export function hookCount(d: Pick<Project, "hookVariants"> | null | undefined): 
 /** Button copy for the project's format; "variants" names how many videos it makes. */
 export function actionCopy(action: RenderAction, voiceover: boolean, hooks = 1): ActionCopy {
   if (action === "apply") {
-    return { label: "Apply edits", short: "Apply edits", description: "Re-render captions, music and B-roll using the saved voice and footage. No API credits." };
+    return { label: "Update video", short: "Update", description: "Puts your edits into the finished video. Usually under a minute, no credits." };
   }
   if (action === "variants") {
     return {
-      label: `Create ${hooks} hook variants`,
+      label: `Create all ${hooks} hook videos`,
       short: "Hook variants",
       description: `One video per hook — same body, different hook — rendered one after another (${hooks} × ${voiceover ? "ElevenLabs voiceover" : "HeyGen avatar video"}).`,
     };
   }
   return voiceover
-    ? { label: "Create voiceover video", short: "Voiceover video", description: "ElevenLabs voice reads the script over B-roll the whole way; no presenter. Usually 1–2 min." }
-    : { label: "Create avatar video", short: "Avatar video", description: "HeyGen presenter speaks the script in its own voice (ElevenLabs V4); B-roll follows the hook. Usually 2–5 min." };
+    ? { label: "Create video", short: "Voiceover video", description: "ElevenLabs voice reads the script over B-roll the whole way; no presenter. Usually 1–2 min." }
+    : { label: "Create video", short: "Avatar video", description: "HeyGen presenter speaks the script in its own voice (ElevenLabs V4); B-roll follows the hook. Usually 2–5 min." };
 }
 
 /*
@@ -61,8 +61,8 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
     : project.imported ? "This is an imported video: there is no presenter or voice to create"
     : draft.busy ? "This project is rendering"
     : otherRender ? "Another video is rendering — wait for it to finish"
-    : !voiceover && !hasAvatar ? "Choose a HeyGen avatar first"
-    : !hasScript ? "Write a German script first"
+    : !voiceover && !hasAvatar ? "Choose a presenter first"
+    : !hasScript ? "Write the script first"
     : !d?.fullAvatar && !broll.length ? "Add B-roll clips to the library first"
     : voiceover && services && !services.voice ? "ElevenLabs isn't configured — see Settings"
     : !voiceover && services && !services.avatar ? "HeyGen isn't configured — see Settings"
@@ -70,18 +70,23 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
   const reasons: Record<RenderAction, string | null> = {
     avatar: create,
     variants: create ?? (project?.variantOf ? "This is a hook variant — add hooks on the original project"
-      : hooks < 2 ? "Add a second hook first (Script tab → Hooks)"
+      : hooks < 2 ? "Add a second hook first"
       : null),
     apply: !project ? "Select a project"
       : draft.busy ? "This project is rendering"
       : otherRender ? "Another video is rendering — wait for it to finish"
-      : !project.hasSourceClip ? `Create the ${voiceover ? "voiceover" : "avatar"} video first — Apply edits reuses its voice and footage`
+      : !project.hasSourceClip ? `Create the ${voiceover ? "voiceover" : "avatar"} video first — Update video reuses its voice and footage`
       : !sourceFitsFormat && !voiceover ? "The saved source has no presenter — create an avatar video first"
       : null,
   };
 
-  const primary: RenderAction = project?.hasSourceClip && !reasons.apply ? "apply" : "avatar";
-  const copy = (action: RenderAction) => actionCopy(action, voiceover, hooks);
+  // New words or a new presenter need a new recording; "Update video" would silently keep the old voice.
+  const record = needsNewRecording(project, d);
+  const primary: RenderAction = project?.hasSourceClip && !reasons.apply && !record ? "apply" : "avatar";
+  const copy = (action: RenderAction): ActionCopy => {
+    const text = actionCopy(action, voiceover, hooks);
+    return action === "avatar" && project?.hasSourceClip ? { ...text, label: "Record again" } : text;
+  };
 
   async function confirmSpend(action: RenderAction): Promise<boolean> {
     const prefs = getPrefs();

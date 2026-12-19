@@ -17,7 +17,6 @@ export interface Prefs {
   defaultAspectRatio: AspectRatio;
   confirmSpend: boolean;
   skipLocalPreviewConfirm: boolean;
-  sidebarCollapsed: boolean;
   inspectorWidth: number;
   favoritePresets: string[];
   favoriteAvatars: SavedAvatar[];
@@ -40,7 +39,6 @@ const DEFAULTS: Prefs = {
   defaultAspectRatio: "9:16",
   confirmSpend: true,
   skipLocalPreviewConfirm: false,
-  sidebarCollapsed: false,
   inspectorWidth: 380,
   favoritePresets: [],
   favoriteAvatars: [],

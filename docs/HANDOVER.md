@@ -14,15 +14,13 @@ chosen defaults and the real costs. No passwords or API keys in this file or in 
 
 ## 2. How to render a video
 
-1. `pnpm dashboard`, then open the Studio.
-2. **New project**. Choose the format:
-   - **Avatar + B-roll**: the presenter speaks the hook on screen, then B-roll plays for the body.
-   - **B-roll + voiceover**: no presenter; ElevenLabs narrates over B-roll the whole way.
-3. Write the script. To test several hooks against one body, add hooks under **Script → Hook**, then use **Create hook variants**.
-4. Choose a presenter. Only shortlisted stock presenters can be chosen; your own avatars (digital twins) always can.
-5. **Create video** (uses HeyGen credits). After that, **Apply edits** re-renders captions, music and B-roll without buying a new presenter clip.
-6. **Review**: enter your name and either **Approve** the render or **Request changes** with a comment (*timestamp · what's off*).
-7. **Download** works only for an approved render. The file is named `<Concept>_H1.mp4`, `<Concept>_H2.mp4` … (set **Settings → Export → Concept name**). Approved files are also copied to `video/approved/`.
+1. `pnpm dashboard`, then open **Videos**.
+2. **New video**. The three steps in the middle of the screen lead you through it.
+3. **Script**: write or paste the text. To test several hooks, add them under **Test other hooks**, then **Create all … hook videos**.
+4. **Presenter**: choose **With a presenter** (says the hook on screen, then B-roll) or **Voice only** (ElevenLabs over B-roll the whole way). Only shortlisted stock presenters can be chosen; your own avatars (digital twins) always can.
+5. **Create video** (uses HeyGen credits). After that, **Update video** re-renders captions, music and B-roll without buying a new presenter clip.
+6. **Review & download**: enter your name and click **Approve and download**, or **Ask for changes** with a comment (*timestamp · what's off*).
+7. Only an approved video can be downloaded. The file is named `<Concept>_H1.mp4`, `<Concept>_H2.mp4` … (set **More → File name**). Approved files are also copied to `video/approved/`.
 
 A new render (or restoring an older version) always needs a new approval.
 
@@ -32,14 +30,14 @@ Every setting can be changed per project in the editor. A value left on "Default
 
 | What | In the editor | `.env` default | Chosen value (T7 round 2) |
 |---|---|---|---|
-| Avatar engine | Settings → Avatar engine | `HEYGEN_ENGINE=auto` (Avatar V → Avatar 6 → Avatar IV, per look) | _TODO_ |
-| Blinking (Avatar V) | Settings → More natural blinking | `HEYGEN_MORE_BLINKING` | _TODO_ |
-| Gestures / expression | Settings → Gestures & expression (Calm, Friendly explainer, Light emphasis) | `HEYGEN_MOTION_PRESET` | _TODO_ |
-| Voice | Avatar picker (HeyGen voice), or Settings → Who speaks the script → ElevenLabs audio + voice ID | `ELEVENLABS_VOICE_ID`, `HEYGEN_VOICE_MODEL` | _TODO_ |
+| Avatar engine | Presenter → More options → Presenter quality | `HEYGEN_ENGINE=auto` (Avatar V → Avatar 6 → Avatar IV, per look) | _TODO_ |
+| Blinking (Avatar V) | Presenter → More options → More natural blinking | `HEYGEN_MORE_BLINKING` | _TODO_ |
+| Gestures / expression | Presenter → More options → Gestures & expression (Calm, Friendly explainer, Light emphasis) | `HEYGEN_MOTION_PRESET` | _TODO_ |
+| Voice | Avatar picker (HeyGen voice), or Presenter → More options → Voice from → ElevenLabs + voice ID | `ELEVENLABS_VOICE_ID`, `HEYGEN_VOICE_MODEL` | _TODO_ |
 | Pronunciation (brand names) | — | `ELEVENLABS_PRONUNCIATION_DICTIONARY_ID` | _TODO_ |
-| Film grain | Settings → Image finishing | `LOOK_GRAIN` (0–20) | _TODO_ |
-| Colour match to B-roll | Settings → Image finishing | `LOOK_MATCH_COLOR` | _TODO_ |
-| Medium close-up crop | Settings → Presenter crop | — (per project, 1.15–1.3) | _TODO_ |
+| Film grain | More → Picture finishing | `LOOK_GRAIN` (0–20) | _TODO_ |
+| Colour match to B-roll | More → Picture finishing | `LOOK_MATCH_COLOR` | _TODO_ |
+| Medium close-up crop | Presenter → More options → Close-up | — (per project, 1.15–1.3) | _TODO_ |
 | Shortest B-roll shot | B-roll → Shortest shot | `BROLL_MIN_CLIP_MS` | _TODO_ (Jonas) |
 | Approved presenters | Avatar picker → HeyGen library → Edit shortlist | `data/avatar-shortlist.json` | _TODO_ (IDs) |
 
@@ -62,7 +60,7 @@ Then run **Settings → Refresh avatars**, pick the twin under **My avatars**, a
 
 ## 5. Known issues and limits
 
-- **Engine and gesture changes need a new presenter clip.** Changing them takes effect only on **Create video**; **Apply edits** keeps the existing clip.
+- **Engine and gesture changes need a new presenter clip.** Changing them takes effect only on **Create video**; **Update video** keeps the existing clip.
 - **Not yet verified with a real HeyGen render:**
   - the `motion_prompt` placement (taken from HeyGen's examples);
   - Avatar V with your own audio file. If it fails, choose Avatar 6.

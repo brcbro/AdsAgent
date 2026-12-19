@@ -50,7 +50,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
 
   /** Why a project can't be produced from scratch, or null. */
   function cannotProduce(meta: ProjectMetadata): string | null {
-    if (meta.imported) return "This is an imported video: it has no presenter or voice to create. Use Apply edits.";
+    if (meta.imported) return "This is an imported video: it has no presenter or voice to create. Use Update video.";
     if (!isVoiceoverFormat(meta) && !meta.avatar?.heygenAvatarId) return "Select an avatar first";
     if (!isVoiceoverFormat(meta) && !avatarAllowed(meta.avatar.heygenAvatarId, meta.avatar.ownership)) {
       return "This presenter is not on the approved shortlist. Choose a shortlisted presenter.";

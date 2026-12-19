@@ -11,17 +11,16 @@ export const SHORTCUTS: Array<{ group: string; items: Array<{ keys: string[]; la
       { keys: [mod, "K"], label: "Search and commands" },
       { keys: ["N"], label: "New video" },
       { keys: ["?"], label: "Show keyboard shortcuts" },
-      { keys: ["Alt", "1–5"], label: "Studio · Agent · Library · Performance · Settings" },
+      { keys: ["Alt", "1–5"], label: "Videos · AI Agent · Library · Performance · Settings" },
     ],
   },
   {
-    group: "Studio",
+    group: "Editing",
     items: [
       { keys: [mod, "Z"], label: "Undo" },
       { keys: [mod, "Shift", "Z"], label: "Redo" },
       { keys: [mod, "S"], label: "Save now" },
-      { keys: [mod, "Enter"], label: "Run the primary render action" },
-      { keys: ["["], label: "Toggle project sidebar" },
+      { keys: [mod, "Enter"], label: "Create or update the video" },
     ],
   },
   {

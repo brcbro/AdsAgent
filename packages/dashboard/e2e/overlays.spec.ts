@@ -9,7 +9,7 @@ async function open(page: Page) {
   await page.route("**/api/projects/proj_ready/caption-preview", (r) => r.fulfill({ json: { words: [{ word: "Hallo", startMs: 0, endMs: 500 }] } }));
   await page.route("**/caption-preview/video*", (r) => r.fulfill({ status: 404, body: "" }));
   await page.goto("/studio/proj_ready");
-  await page.getByRole("tab", { name: "Overlays" }).click();
+  await page.getByRole("tab", { name: "Text & logo" }).click();
   const saved = () => (api.calls.filter((c) => c.method === "PUT" && c.path.endsWith("/metadata")).at(-1)?.body as { overlays?: O[] | null } | undefined)?.overlays;
   return { api, saved };
 }

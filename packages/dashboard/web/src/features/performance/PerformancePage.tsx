@@ -107,7 +107,6 @@ export default function PerformancePage() {
         </header>
 
         {d && !!d.leaderboard.length && <TodaySection actions={d.today} stoppedOn={d.deliveryStoppedOn} onSync={sync} onRunTeardowns={runTeardowns} />}
-        <div className="mt-6">{overview.isPending ? <Skeleton className="h-28" /> : d && <Sources data={d} />}</div>
         {d && d.normalization.platforms.length > 0 && <PlatformStrip report={d.normalization} />}
 
         <section className="mt-6">
@@ -139,6 +138,8 @@ export default function PerformancePage() {
           )}
         </section>
 
+        {d && !d.leaderboard.length && <div className="mt-6"><Sources data={d} /></div>}
+
         {d && !!d.leaderboard.length && (
           <AskSection ref={askRef} llmConfigured={d.teardown.llmConfigured} changesReady={d.changes.ready} focus={askFocus} onClearFocus={() => setAskFocus(null)}
             adName={(id) => rowById.get(id)?.ad.name} onOpenAd={(id) => { const r = rowById.get(id); if (r) setSelected(r); }} />
@@ -159,6 +160,14 @@ export default function PerformancePage() {
                 <PatternsSection teardown={d.teardown} onRun={runTeardowns} />
               </div>
             )}
+          </section>
+        )}
+
+        {/* Set up once; below the results people come here for. */}
+        {d && !!d.leaderboard.length && (
+          <section className="mt-10 border-t border-line pt-6">
+            <h2 className="mb-3 text-base font-semibold text-fg">Where the numbers come from</h2>
+            <Sources data={d} />
           </section>
         )}
       </div>

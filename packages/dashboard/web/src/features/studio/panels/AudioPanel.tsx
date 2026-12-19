@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, Pause, Play, Upload } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { cn, timecode } from "@/lib/format";
 import { useInView } from "@/lib/hooks";
-import { keys, useMusic, useStudioConfig } from "@/lib/queries";
+import { keys, useMusic } from "@/lib/queries";
 import { useWaveform } from "@/lib/waveform";
 import { MUSIC_MOODS, type MusicMood, type MusicTrack } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { Badge, Chip, Hint, Input, KeyValue, Label, RangeField, Section, Select, Skeleton, SwitchRow } from "@/components/ui/primitives";
+import { Badge, Chip, Hint, Input, Label, RangeField, Section, Select, Skeleton, SwitchRow } from "@/components/ui/primitives";
 import { TONE_MUSIC_MOOD } from "./StrategySection";
 import { useStudio } from "../studio-context";
 
@@ -196,7 +195,6 @@ function AddTrack({ defaultMood, onAdded }: { defaultMood: MusicMood; onAdded: (
 
 export function AudioPanel() {
   const { project, draft } = useStudio();
-  const config = useStudioConfig().data;
   const music = useMusic();
   const m = draft.draft!.music ?? {};
   const enabled = m.enabled !== false;
@@ -215,21 +213,8 @@ export function AudioPanel() {
 
   return (
     <>
-      {project.imported && <Section title="Sound"><Hint>The video keeps its own sound. If it already has music, leave background music off.</Hint></Section>}
-      {!project.imported && <Section title="Voice" description={draft.draft!.videoFormat === "broll_voiceover" ? "ElevenLabs voiceover for this project." : "HeyGen voice (ElevenLabs V4) for this project."}>
-        <KeyValue items={[
-          { label: "Voice model", value: config?.voiceModel ?? "—" },
-          { label: "Language", value: config?.voiceLanguage ?? "—" },
-          { label: "Script model", value: config?.scriptModel ?? "—" },
-        ]} />
-        <Hint>
-          Apply edits reuses the saved narration. Changing the script creates new narration on the next preview or avatar render, which uses ElevenLabs credits.
-          {" "}<Link to="/settings" className="font-medium text-accent hover:underline">Voice settings</Link>
-        </Hint>
-      </Section>}
-
-      <Section title="Background music">
-        <SwitchRow title="Background music" description="Music bed under the narration" checked={enabled} onCheckedChange={(v) => draft.updateMusic({ enabled: v })} />
+      <Section title="Music">
+        <SwitchRow title="Background music" description={project.imported ? "Leave off if the video already has music" : "Plays quietly under the voice"} checked={enabled} onCheckedChange={(v) => draft.updateMusic({ enabled: v })} />
         <div className={cn("space-y-4", !enabled && "pointer-events-none opacity-50")} aria-disabled={!enabled}>
           <RangeField
             label="Music volume"
@@ -242,8 +227,8 @@ export function AudioPanel() {
             disabled={!enabled}
           />
           <SwitchRow
-            title="Duck under the voice"
-            description="Lower the music automatically while the narration plays"
+            title="Quieter while someone speaks"
+            description="Turns the music down automatically"
             checked={m.duck !== false}
             disabled={!enabled}
             onCheckedChange={(v) => draft.updateMusic({ duck: v })}

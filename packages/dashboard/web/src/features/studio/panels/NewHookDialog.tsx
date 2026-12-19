@@ -112,7 +112,7 @@ export function NewHookDialog({ projectId, open, onOpenChange }: { projectId: st
         bodyFromMs: bodyFrom, hook: { ...(from === "ad" ? { project: other } : { source: clip!.source }), ...range },
       });
       await client.invalidateQueries({ queryKey: keys.projects });
-      toast.success("New version created", { description: started ? "It is being put together now. No credits are used." : "Click Apply edits to put it together once the other render has finished." });
+      toast.success("New version created", { description: started ? "It is being put together now. No credits are used." : "Click Update video to put it together once the other render has finished." });
       onOpenChange(false);
       navigate(`/studio/${id}`);
     } catch (err) {

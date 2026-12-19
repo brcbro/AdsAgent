@@ -1,4 +1,5 @@
 import type { CaptionPreset } from "./captionPresets.js";
+import { FONT_FACES, fontFace, type FontName } from "./fontFaces.js";
 
 export type CaptionExportInput = Pick<CaptionPreset, "fontFamily" | "fontWeight" | "color" | "stroke" | "shadow" | "mode">
   & Partial<Pick<CaptionPreset, "activeColor" | "background" | "letterSpacing" | "fontStyle" | "phraseWords" | "look">>;
@@ -11,9 +12,9 @@ export type CaptionExport = {
   family: string;
   bold: boolean;
   italic: boolean;
-  /** libass font size per caption px: keeps every typeface at the same visual size as Arial. */
+  /** Renderer (libass) font size per caption px: keeps every typeface at the same visual size as Arial. */
   assScale: number;
-  /** CSS font size per caption px: libass sizes a font by its line height, CSS by its em square. */
+  /** CSS font size per renderer px: libass sizes a font by its line height, CSS by its em square. */
   cssScale: number;
   color: string;
   /** Phrase styles: colour of the word being spoken. */
@@ -30,15 +31,12 @@ export type CaptionExport = {
   words: number;
 };
 
-/** (ascent + descent) / em of the installed fonts. */
-const LINE_HEIGHT = { Arial: 1.117, "Arial Black": 1.41, Impact: 1.22, Georgia: 1.136 } as const;
-type Face = keyof typeof LINE_HEIGHT;
-
-/** The first typeface of the CSS list that the renderer can rely on; Arial stands in for the rest. */
-function face(fontFamily: string): Face {
+/** The bundled typeface for the first name in a style's CSS font list. */
+function faceName(fontFamily: string): FontName {
   const first = fontFamily.split(",")[0].replace(/['"]/g, "").trim().toLowerCase();
   if (first === "arial black") return "Arial Black";
   if (first === "impact") return "Impact";
+  if (first === "poppins") return "Poppins";
   if (/georgia|times/.test(first)) return "Georgia";
   return "Arial";
 }
@@ -49,8 +47,8 @@ function isSeeThrough(color: string): boolean {
 }
 
 export function captionExport(style: CaptionExportInput): CaptionExport {
-  const family = face(style.fontFamily);
-  const heavyFace = family === "Arial Black" || family === "Impact";
+  const name = faceName(style.fontFamily);
+  const face = fontFace(name);
   const active = style.activeColor;
   // Word styles show one word at a time, so they have one colour: the style's signature one. Most presets
   // keep it in `color`; the karaoke ones have white or faded text there and the signature in `activeColor`.
@@ -60,12 +58,12 @@ export function captionExport(style: CaptionExportInput): CaptionExport {
   const box = style.background && !["none", "transparent"].includes(style.background) ? style.background : undefined;
   const perPhrase = style.look === "premium" ? Math.max(2, style.phraseWords ?? 5) : style.phraseWords ?? 5;
   return {
-    family,
+    family: face.family,
     // These faces are already heavy: a bold flag would thicken them artificially.
-    bold: !heavyFace && style.fontWeight >= 600,
+    bold: !face.heavy && style.fontWeight >= 600,
     italic: style.fontStyle === "italic",
-    assScale: family === "Georgia" ? 1 : LINE_HEIGHT[family] / LINE_HEIGHT.Arial,
-    cssScale: family === "Georgia" ? 1 / LINE_HEIGHT.Georgia : 1 / LINE_HEIGHT.Arial,
+    assScale: name === "Georgia" ? 1 : (face.line / FONT_FACES.Arial.line) * (face.scale ?? 1),
+    cssScale: 1 / face.line,
     color: style.mode === "word" ? wordColor : style.color,
     activeColor: style.mode === "phrase" && active && active !== style.color ? active : undefined,
     // The box replaces the outline and the shadow.

@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { Check, MoveVertical, Star } from "lucide-react";
-import { cn, splitSentences } from "@/lib/format";
+import { cn } from "@/lib/format";
 import { usePrefs } from "@/lib/prefs";
 import { usePresets } from "@/lib/queries";
 import type { CaptionPreset } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Chip, Hint, RangeField, Section, Skeleton, SwitchRow } from "@/components/ui/primitives";
 import { useStudio } from "../studio-context";
-import { CaptionSample, withOverrides } from "../captionStyle";
+import { CaptionSample } from "../captionStyle";
 import { CaptionTextSection } from "./CaptionTextSection";
 import { TranscribeButton } from "./ImportedPanel";
 import { useCaptionWords } from "../useCaptionWords";
@@ -16,23 +16,26 @@ import { useCaptionWords } from "../useCaptionWords";
 type Filter = "all" | "premium" | "word" | "phrase" | "favorites";
 
 export function CaptionsPanel() {
-  const { project, draft, setAdjustingCaptions } = useStudio();
+  const { project, draft, adjustingCaptions, setAdjustingCaptions } = useStudio();
   const presetsQuery = usePresets();
   const presets = presetsQuery.data ?? [];
   const [prefs, setPrefs] = usePrefs();
   const tone = draft.draft!.creativeStrategy?.tone;
   const [filter, setFilter] = useState<Filter>(tone === "premium" || tone === "professional" ? "premium" : "all");
+  const [all, setAll] = useState(false);
   const c = draft.draft!.captions ?? {};
   const on = c.presetId !== "none";
   const { spoken } = useCaptionWords();
   const preset = presets.find((p) => p.id === (c.presetId ?? "meta-clean")) ?? presets[0];
   const fontSize = c.fontSize ?? preset?.fontSize ?? 32;
   const bottom = c.bottomPercent ?? preset?.bottomPercent ?? 18;
-  const sample = splitSentences(draft.draft!.scriptDe ?? "")[0]?.split(/\s+/).slice(0, 5).join(" ");
 
   const visible = presets.filter((p) =>
     filter === "all" ? true : filter === "favorites" ? prefs.favoritePresets.includes(p.id)
       : filter === "premium" ? p.look === "premium" : p.mode === filter && p.look !== "premium");
+
+  // The first few, and always the chosen one; the rest on request.
+  const listed = all || filter !== "all" ? visible : [...new Set([...(preset ? [preset] : []), ...visible])].slice(0, 8);
 
   // A new style brings its own colours and box, not the ones set for the old style.
   const choose = (p: CaptionPreset) => draft.updateCaptions({ presetId: p.id, fontSize: p.fontSize, bottomPercent: p.bottomPercent, color: undefined, background: undefined });
@@ -55,32 +58,11 @@ export function CaptionsPanel() {
   return (
     <>
       {captionSwitch}
-      <Section title="Preview" description="The final render uses the same font, colours and position.">
-        {preset ? (
-          <div className="mx-auto overflow-hidden rounded-lg bg-stage shadow-md ring-1 ring-black/5" style={{ aspectRatio: "9 / 16", height: 300 }}>
-            <div className="relative size-full bg-[radial-gradient(120%_80%_at_30%_20%,#334155_0%,#0f172a_55%,#020617_100%)]">
-              <div className="absolute inset-x-3 flex translate-y-1/2 justify-center text-center" style={{ bottom: `${bottom}%` }}>
-                <CaptionSample preset={withOverrides(preset, c)} fontSize={Math.max(10, Math.round(fontSize * 0.42))} text={sample} />
-              </div>
-            </div>
-          </div>
-        ) : <Skeleton className="mx-auto h-[300px] w-[169px]" />}
-      </Section>
-
       <CaptionTextSection perLine={preset?.mode === "word" ? 1 : preset?.export?.words ?? 5} />
-
-      <Section title="Size and position">
-        <RangeField label="Font size" value={fontSize} onChange={(v) => draft.updateCaptions({ fontSize: v })} min={20} max={54} unit="px" defaultValue={preset?.fontSize} />
-        <RangeField label="Distance from bottom" value={bottom} onChange={(v) => draft.updateCaptions({ bottomPercent: v })} min={5} max={85} unit="%" defaultValue={preset?.bottomPercent} />
-        <Button variant="secondary" className="w-full" disabled={project.status !== "done"} onClick={() => setAdjustingCaptions(true)}>
-          <MoveVertical /> Adjust on the video
-        </Button>
-        {project.status !== "done" && <Hint className="-mt-2">Available once the video has been rendered.</Hint>}
-      </Section>
 
       <Section
         title="Style"
-        description={`${presets.length} presets · word-by-word or phrase karaoke`}
+        description="The video shows your choice straight away."
         actions={preset && prefs.defaultPresetId !== preset.id ? (
           <Button size="sm" variant="ghost" onClick={() => { setPrefs({ defaultPresetId: preset.id }); toast.success(`"${preset.name}" is now the default for new videos`); }}>
             Set as default
@@ -91,12 +73,12 @@ export function CaptionsPanel() {
           <Chip active={filter === "all"} onClick={() => setFilter("all")} count={presets.length}>All</Chip>
           <Chip active={filter === "premium"} onClick={() => setFilter("premium")} count={presets.filter((p) => p.look === "premium").length}>Premium</Chip>
           <Chip active={filter === "word"} onClick={() => setFilter("word")} count={presets.filter((p) => p.mode === "word" && p.look !== "premium").length}>Word by word</Chip>
-          <Chip active={filter === "phrase"} onClick={() => setFilter("phrase")} count={presets.filter((p) => p.mode === "phrase" && p.look !== "premium").length}>Phrase</Chip>
-          <Chip active={filter === "favorites"} onClick={() => setFilter("favorites")} count={prefs.favoritePresets.length}>Favorites</Chip>
+          <Chip active={filter === "phrase"} onClick={() => setFilter("phrase")} count={presets.filter((p) => p.mode === "phrase" && p.look !== "premium").length}>Whole phrases</Chip>
+          <Chip active={filter === "favorites"} onClick={() => setFilter("favorites")} count={prefs.favoritePresets.length}>Favourites</Chip>
         </div>
         <div role="radiogroup" aria-label="Caption style" className="grid grid-cols-2 gap-2">
           {presetsQuery.isPending && Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-28" />)}
-          {visible.map((p) => {
+          {listed.map((p) => {
             const active = p.id === preset?.id;
             const fav = prefs.favoritePresets.includes(p.id);
             return (
@@ -128,7 +110,16 @@ export function CaptionsPanel() {
             );
           })}
         </div>
+        {listed.length < visible.length && <Button variant="secondary" className="w-full" onClick={() => setAll(true)}>Show all {visible.length} styles</Button>}
         {filter === "favorites" && !visible.length && <Hint>Star a preset to keep it here.</Hint>}
+      </Section>
+
+      <Section title="Size and position">
+        <RangeField label="Font size" value={fontSize} onChange={(v) => draft.updateCaptions({ fontSize: v })} min={20} max={54} unit="px" defaultValue={preset?.fontSize} />
+        <RangeField label="Height" value={bottom} onChange={(v) => draft.updateCaptions({ bottomPercent: v })} min={5} max={85} unit="%" defaultValue={preset?.bottomPercent} />
+        <Button variant="secondary" className="w-full" disabled={project.status !== "done"} aria-pressed={adjustingCaptions} onClick={() => setAdjustingCaptions(!adjustingCaptions)}>
+          <MoveVertical /> {adjustingCaptions ? "Done moving" : "Drag them on the video"}
+        </Button>
       </Section>
     </>
   );

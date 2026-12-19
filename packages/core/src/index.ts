@@ -9,4 +9,5 @@ export { BrandSettings, DEFAULT_BRAND, Overlay as OverlaySchema } from "./overla
 export * from "./metadata.js";
 export * from "./captionPresets.js";
 export * from "./captionExport.js";
+export * from "./fontFaces.js";
 export * from "./musicTracks.js";

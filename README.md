@@ -59,14 +59,16 @@ The UI is a React + Vite + Tailwind app in `packages/dashboard/web/`, built into
 `web/dist/` and served by the Express server. For UI work with hot reload, keep
 `pnpm dashboard` running and start `pnpm dashboard:dev` (http://localhost:5173, proxies the API).
 
-Pages: **Studio** (projects, player, script/audio/captions/B-roll/settings),
-**Agent** (chat, script review, job queue), **Library** (B-roll, music, avatars) and
-**Settings** (service status, defaults, spending safeguards). Edits autosave; actions that
-spend API credits ask for confirmation first. Press `Ctrl+K` for search and `?` for shortcuts.
+Pages: **Videos** (every video as a card; click one to edit it), **AI Agent** (chat, script review, job queue),
+**Library** (B-roll, music, avatars), **Performance** and **Settings** (service status, defaults, spending safeguards).
+The editor has the tools on the left in working order (Script, Presenter, B-roll, Captions, Text & logo, Music, More), the
+video with its timeline in the middle, and one highlighted button at the top right for the next step: **Create video**,
+**Update video** after edits, **Record again** when the words or the presenter changed, or **Review & download**.
+Edits autosave; actions that spend API credits ask for confirmation first. Press `Ctrl+K` for search and `?` for shortcuts.
 Archiving a project moves it to `data/archive/`. Agent docs: `docs/AGENT.md`, `docs/HEYGEN_AVATARS.md`.
 
 Every finished render is also kept in `data/ads/<id>/versions/` (the last 10) with the settings
-that produced it. **Versions** in the Studio plays, compares (side by side, synced) and restores
+that produced it. **History** in the editor plays, compares (side by side, synced) and restores
 them. In the **B-roll** tab, pin clips that must appear or exclude clips that must never appear;
 pinned clips go where they match the script best. Dark mode is available in Settings.
 
@@ -82,10 +84,8 @@ presenter**: **My avatars** lists your own HeyGen avatars (digital twins, photo 
 automatically; all looks of one avatar share it. **Use a different voice** is optional.
 HeyGen generates the video and the audio, using ElevenLabs as its voice engine with the
 model in `HEYGEN_VOICE_MODEL` (default `eleven_v4`). Captions are timed from HeyGen's
-subtitle file. Under **Script → Hook and B-roll**, edit the hook (the first sentence,
-said on screen by the presenter) and the body (spoken over B-roll); **Structure** shows
-both as a check before rendering.
-**Create avatar video** uses HeyGen credits; **Apply Edits** re-renders B-roll,
+subtitle file. Under **Script → Hook → Change hook**, set where the hook ends (said on screen by the presenter); the rest plays over B-roll.
+**Create video** uses HeyGen credits; **Update video** re-renders B-roll,
 captions and music from the saved clip without new credits.
 
 ### Library storage
@@ -140,6 +140,11 @@ and video ID beside its source clip. Retries resume the saved video or reuse the
 same idempotency key within the safe window; uncertain submissions older than
 23 hours pause for review rather than creating another paid video.
 
+### Fonts
+
+Captions and overlays use the typefaces in `packages/core/assets/fonts` (Arimo, Archivo Black, Anton, Gelasio, Poppins; SIL Open
+Font License), so videos look the same on every machine. Their line heights are set to those of the fonts they stand in for.
+
 ## Performance (Meta & Google ad results)
 
 The **Performance** page ranks your ads by a composite of hook rate, hold rate, CTR, CPA and ROAS,
@@ -153,7 +158,7 @@ For a direct Meta connection, set `META_ACCESS_TOKEN` (a system-user token with 
 `META_AD_ACCOUNT_IDS` in `.env` and restart the dashboard. The first **Sync now** backfills 90 days
 of daily ad insights; every later sync re-pulls the last 3 days, and a nightly sync runs after 03:00
 while the dashboard is open (toggle on the Meta card). Projects with linked ads show 30-day spend and
-best hook rate in the Studio sidebar and an **Ad performance** section under Settings.
+best hook rate on their card under Videos and an **Ad results** section under More.
 After each sync the winners and losers are **torn down**: hook, body and CTA, hook type, angle,
 persona, trigger, CTA style and pacing, using the configured Claude model (at most 10 LLM calls per
 run by default; linked projects reuse their script, so no transcription). External ads need the

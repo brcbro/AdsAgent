@@ -74,8 +74,9 @@ test("a presenter shot can be given a clip from the Library", async ({ page }) =
 
 test("undo also covers other settings, and leaves text fields to the browser", async ({ page }) => {
   await open(page);
-  await page.getByRole("radio", { name: /16:9/ }).click();
-  await expect(page.getByRole("radio", { name: /16:9/ })).toBeChecked();
+  await page.getByRole("button", { name: "Format: 9:16" }).click();
+  await page.getByRole("menuitem", { name: /16:9/ }).click();
+  await expect(page.getByRole("button", { name: "Format: 16:9" })).toBeVisible();
   await page.getByRole("button", { name: "Undo (Ctrl+Z)" }).click();
-  await expect(page.getByRole("radio", { name: /9:16/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Format: 9:16" })).toBeVisible();
 });

@@ -215,21 +215,21 @@ const words = "Ruhe für dich und deine Familie jeden Tag".split(" ").map((word,
 
 test("premium captions: serif font, box, spacing, phrase length and fades reach the ASS file", () => {
   const serif = buildAss(words, styleOf("editorial-serif"), 1920);
-  assert.match(serif, /Style: Pop,Georgia,38,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0\.4,0,1,0,1,2,/);
+  assert.match(serif, /Style: Pop,Gelasio,38,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0\.4,0,1,0,1,2,/);
   assert.equal((serif.match(/^Dialogue:/gm) ?? []).length, 2); // 8 words, 5 per phrase
   assert.match(serif, /\{\\fad\(140,140\)\}Ruhe für dich und deine/);
 
   const italic = buildAss(words, styleOf("serif-italic-lower"), 1920);
-  assert.match(italic, /Style: Pop,Georgia,34,[^,]+,[^,]+,[^,]+,[^,]+,0,-1,/);
+  assert.match(italic, /Style: Pop,Gelasio,34,[^,]+,[^,]+,[^,]+,[^,]+,0,-1,/);
 
   const box = buildAss(words, styleOf("soft-box"), 1920);
   // BorderStyle 3 draws the outline colour as a 55%-opaque box.
-  assert.match(box, /Style: Pop,Arial,33,&H00FFFFFF,&H000000FF,&H730C0C0C,&H80000000,0,0,0,0,100,100,0\.7,0,3,11,0,2,/);
+  assert.match(box, /Style: Pop,Arimo,33,&H00FFFFFF,&H000000FF,&H730C0C0C,&H80000000,0,0,0,0,100,100,0\.7,0,3,11,0,2,/);
 });
 
 test("social presets export their own box, weight and spacing, without fades", () => {
   const social = buildAss(words, styleOf("meta-clean"), 1920);
-  assert.match(social, /Style: Pop,Arial,32,&H00FFFFFF,&H000000FF,&H47000000,&H80000000,-1,0,0,0,100,100,0\.6,0,3,10,0,2,48,48,346,1/);
+  assert.match(social, /Style: Pop,Arimo,32,&H00FFFFFF,&H000000FF,&H47000000,&H80000000,-1,0,0,0,100,100,0\.6,0,3,10,0,2,48,48,346,1/);
   assert.ok(!social.includes("\\fad"));
   assert.equal((social.match(/^Dialogue:/gm) ?? []).length, 2);
 });

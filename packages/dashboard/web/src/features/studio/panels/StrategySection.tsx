@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { toast } from "sonner";
 import { Wand2 } from "lucide-react";
 import { useBroll, useMusic, usePresets } from "@/lib/queries";
 import type { CreativeStrategy, MusicMood, StrategyTone } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { Chip, Hint, Input, Label, Section, Segmented, Textarea } from "@/components/ui/primitives";
+import { Chip, Disclosure, Hint, Input, Label, Section, Segmented, Textarea } from "@/components/ui/primitives";
 import { useStudio } from "../studio-context";
 import { BROLL_CATEGORIES } from "../BrollBrowser";
 
@@ -26,6 +27,7 @@ export const TONE_MUSIC_MOOD: Record<StrategyTone, MusicMood> = {
 export function StrategySection() {
   const { draft } = useStudio();
   const broll = useBroll().data ?? [];
+  const [showEmpty, setShowEmpty] = useState(false);
   const presets = usePresets().data ?? [];
   const tracks = useMusic().data ?? [];
   const s: CreativeStrategy = draft.draft!.creativeStrategy ?? { concept: "" };
@@ -47,27 +49,44 @@ export function StrategySection() {
     if (preset) draft.updateCaptions({ presetId: preset.id, fontSize: preset.fontSize, bottomPercent: preset.bottomPercent, color: undefined, background: undefined });
     if (track) draft.updateMusic({ file: track.file, title: `${track.title}${track.artist ? ` — ${track.artist}` : ""}`, ...(track.file !== draft.draft?.music?.file ? { startOffsetMs: undefined } : {}) });
     toast.success(`${preset?.name ?? "Captions"}${track ? ` and "${track.title}"` : ""} applied`, {
-      description: track ? undefined : `No ${mood} music in the library yet — add tracks in the Audio tab.`,
+      description: track ? undefined : `No ${mood} music in the library yet — add tracks under Music.`,
     });
   }
 
   return (
-    <Section
-      title="Creative strategy"
-      description="The idea behind this video. B-roll is matched to it on every cut, on top of the spoken words."
-    >
-      <div>
-        <Label htmlFor="strategy-concept" hint="Any language">Concept / idea</Label>
-        <Textarea
-          id="strategy-concept"
-          rows={3}
-          value={s.concept}
-          maxLength={2000}
-          placeholder="e.g. Busy parents lose track of their own health. Show calm, real family moments and a doctor who takes time."
-          onChange={(e) => set({ concept: e.target.value })}
-        />
-      </div>
-      <div className="grid grid-cols-1 gap-3 @[420px]:grid-cols-2">
+    <>
+      <Section title="What should the footage show?" description="Optional. Clips are picked for each sentence; this steers them.">
+        <div>
+          <Label htmlFor="strategy-concept">The idea, in any language</Label>
+          <Textarea
+            id="strategy-concept"
+            rows={3}
+            value={s.concept}
+            maxLength={2000}
+            placeholder="e.g. Busy parents lose track of their own health. Show calm, real family moments."
+            onChange={(e) => set({ concept: e.target.value })}
+          />
+        </div>
+        <div>
+          <div className="mb-1.5 text-sm font-medium text-fg">Use clips from</div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="B-roll categories">
+            <Chip active={!chosen.length} onClick={() => set({ brollCategories: [] })}>Everything</Chip>
+            {categories.filter((cat) => showEmpty || counts.get(cat) || chosen.includes(cat)).map((cat) => (
+              <Chip key={cat} active={chosen.includes(cat)} onClick={() => toggle(cat)} count={counts.get(cat) ?? 0}>{cat}</Chip>
+            ))}
+            {!showEmpty && categories.some((cat) => !counts.get(cat) && !chosen.includes(cat)) && (
+              <button type="button" className="px-1 text-xs font-medium text-accent hover:underline" onClick={() => setShowEmpty(true)}>Show empty ones</button>
+            )}
+          </div>
+          {chosen.length > 0 && (
+            <Hint>
+              {usable.length ? `Only ${usable.join(", ")} clips are used.` : "None of these categories has clips yet, so the whole library is used."}
+              {emptyChosen.length > 0 && usable.length > 0 && ` ${emptyChosen.join(", ")} ${emptyChosen.length === 1 ? "has" : "have"} no clips yet.`}
+            </Hint>
+          )}
+        </div>
+      </Section>
+      <Disclosure title="Brand, audience and tone" hint={[s.client, s.audience, s.tone].filter(Boolean).join(" · ") || "Optional"}>
         <div>
           <Label htmlFor="strategy-client">Client / brand</Label>
           <Input id="strategy-client" value={s.client ?? ""} maxLength={200} placeholder="e.g. Praxis Dr. Weber" onChange={(e) => set({ client: e.target.value })} />
@@ -76,41 +95,23 @@ export function StrategySection() {
           <Label htmlFor="strategy-audience">Audience</Label>
           <Input id="strategy-audience" value={s.audience ?? ""} maxLength={500} placeholder="e.g. parents 30–45" onChange={(e) => set({ audience: e.target.value })} />
         </div>
-      </div>
-      <div>
-        <div className="mb-1.5 text-sm font-medium text-fg">Tone</div>
-        <Segmented<StrategyTone>
-          label="Tone"
-          size="sm"
-          className="w-full"
-          value={s.tone ?? ("" as StrategyTone)}
-          onChange={(tone) => set({ tone })}
-          options={TONES.map((t) => ({ value: t.value, label: t.label, title: t.title }))}
-        />
-        {s.tone && (
-          <Button size="sm" variant="ghost" className="mt-1.5" onClick={() => applyTone(s.tone!)}>
-            <Wand2 /> Use {s.tone} captions and music
-          </Button>
-        )}
-      </div>
-      <div>
-        <div className="mb-1.5 text-sm font-medium text-fg">B-roll from</div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="B-roll categories">
-          <Chip active={!chosen.length} onClick={() => set({ brollCategories: [] })}>Whole library</Chip>
-          {categories.map((cat) => (
-            <Chip key={cat} active={chosen.includes(cat)} onClick={() => toggle(cat)} count={counts.get(cat) ?? 0}>{cat}</Chip>
-          ))}
+        <div>
+          <div className="mb-1.5 text-sm font-medium text-fg">Tone</div>
+          <Segmented<StrategyTone>
+            label="Tone"
+            size="sm"
+            className="w-full"
+            value={s.tone ?? ("" as StrategyTone)}
+            onChange={(tone) => set({ tone })}
+            options={TONES.map((t) => ({ value: t.value, label: t.label, title: t.title }))}
+          />
+          {s.tone && (
+            <Button size="sm" variant="ghost" className="mt-1.5" onClick={() => applyTone(s.tone!)}>
+              <Wand2 /> Use {s.tone} captions and music
+            </Button>
+          )}
         </div>
-        <Hint>
-          {chosen.length
-            ? usable.length
-              ? `Only ${usable.join(", ")} clips are used (pinned clips always are).`
-              : "None of these categories has clips yet, so the whole library is used."
-            : "Pick categories to keep off-topic footage out — e.g. no trading clips for a health brand."}
-          {emptyChosen.length > 0 && usable.length > 0 && ` ${emptyChosen.join(", ")} ${emptyChosen.length === 1 ? "has" : "have"} no clips yet.`}
-          {emptyChosen.length > 0 && " Add footage in the Library."}
-        </Hint>
-      </div>
-    </Section>
+      </Disclosure>
+    </>
   );
 }

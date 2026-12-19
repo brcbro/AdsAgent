@@ -15,6 +15,7 @@ export interface StudioState {
   /** The overlay being edited (Overlays tab and preview). */
   selectedOverlay: string | null;
   setSelectedOverlay: (id: string | null) => void;
+  openPresenterPicker: () => void;
 }
 
 export const StudioContext = createContext<StudioState | null>(null);

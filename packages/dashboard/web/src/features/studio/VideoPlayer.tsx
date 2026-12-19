@@ -70,11 +70,13 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
     carry.current = { at: (el?.currentTime ?? 0) * (on ? renderedSpeed : 1 / renderedSpeed), play: !!el && !el.paused };
     setLivePreview(on);
   };
+  // Edits that are not in the finished video yet: show them without being asked.
+  const unrendered = changesSinceRender(project, d).length > 0;
   const src = sourceClip
     ? `/api/video/${encodeURIComponent(project.id)}/source.mp4?v=${encodeURIComponent(videoVersion ?? "")}`
     : previewActive ? `/api/projects/${encodeURIComponent(project.id)}/caption-preview/video?v=${encodeURIComponent(videoVersion ?? "")}` : videoUrl(project.id, videoVersion);
 
-  useEffect(() => { if (inspectorTab === "captions" || inspectorTab === "overlays") showLive(true); }, [inspectorTab, preview.data]);
+  useEffect(() => { if (inspectorTab === "captions" || inspectorTab === "overlays" || unrendered) showLive(true); }, [inspectorTab, preview.data, unrendered]);
   useEffect(() => {
     const element = previewFrame.current;
     if (!element) return;
@@ -161,12 +163,22 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
   const frameRatio = previewActive ? previewRatio : ratio;
 
   return (
-    <div ref={frame} className="flex min-h-0 flex-1 flex-col bg-stage">
-      <div className="relative flex min-h-0 flex-1 items-center justify-center p-4" style={{ containerType: "size" }}>
+    <div ref={frame} className="flex min-h-0 min-w-0 flex-1 flex-col bg-stage">
+      {!sourceClip && preview.data && !adjustingCaptions && (
+        <div className="flex justify-center pt-2.5" role="radiogroup" aria-label="What to show">
+          <div className="flex rounded-full bg-white/10 p-0.5 text-xs font-medium">
+            {([[true, "Your edits"], [false, "Finished video"]] as const).map(([live, label]) => (
+              <button key={label} type="button" role="radio" aria-checked={livePreview === live} onClick={() => showLive(live)}
+                className={cn("rounded-full px-3 py-1 transition-colors", livePreview === live ? "bg-white text-black" : "text-white/80 hover:text-white")}>{label}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="relative flex min-h-0 flex-1 items-center justify-center p-3" style={{ containerType: "size" }}>
         <div ref={previewFrame} className="relative max-h-full max-w-full overflow-hidden rounded-lg" style={{ aspectRatio: frameRatio, width: `min(100cqw, calc(100cqh * ${frameRatio}))` }}>
           {failed ? (
             <div className="grid size-full place-items-center rounded-lg bg-stage-raised p-6 text-center text-sm text-white/60">
-              The video file couldn't be loaded. It may have been moved — try Apply edits to render it again.
+              The video file couldn't be loaded. It may have been moved — try Update video to render it again.
             </div>
           ) : (
             <video
@@ -258,7 +270,7 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
           }
           items={[
             ...SPEEDS.map((s) => ({ label: `${s}×${s === 1 ? " (normal)" : ""}`, onSelect: () => setRate(s), icon: <span className={cn("size-1.5 rounded-full", s === rate ? "bg-accent" : "bg-transparent")} /> })),
-            { label: "Preview only", description: "Export speed is set in the Settings tab", disabled: true, separatorBefore: true },
+            { label: "Only for watching", description: "To change the video itself, use More → Video speed", disabled: true, separatorBefore: true },
           ]}
         />
         <IconButton label={loop ? "Loop on" : "Loop off"} variant="on-dark" size="icon-sm" aria-pressed={loop} onClick={() => setLoop(!loop)}
@@ -269,11 +281,13 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
           {fullscreen ? <Minimize /> : <Maximize />}
         </IconButton>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-stage-raised px-3 pb-2 text-xs text-white/70">
-        <span>{sourceClip ? "Saved avatar clip" : previewActive ? `Live preview of your edits · ${d?.music?.enabled !== false && d?.music?.file && d.music.startOffsetMs === undefined ? "music is added when you render" : "music level and colour matching are approximate"}` : "Showing the last rendered video"}</span>
-        {!sourceClip && preview.data ? <button type="button" className="font-medium text-white underline" onClick={() => showLive(!livePreview)}>{previewActive ? "Show rendered video" : "Preview edits live"}</button>
-          : preview.isError && inspectorTab === "captions" ? <span>Live preview unavailable for this project.</span> : null}
-      </div>
+      {(sourceClip || previewActive || preview.isError) && (
+        <p className="bg-stage-raised px-3 pb-2 text-xs text-white/60">
+          {sourceClip ? "The presenter's recording, before editing"
+            : previewActive ? d?.music?.enabled !== false && d?.music?.file && d.music.startOffsetMs === undefined ? "Preview of your edits. Music is added when you update the video." : "Preview of your edits. Music level and colours can differ slightly in the finished video."
+            : "Edits can't be previewed for this older video. Update it to see them."}
+        </p>
+      )}
       {!sourceClip && cutList && preview.data && !adjustingCaptions && (
         <CutStrip
           cuts={cutList.cuts}
@@ -284,7 +298,7 @@ export function VideoPlayer({ sourceClip = false }: { sourceClip?: boolean }) {
           canShowPresenter={!voiceover}
           sourceName={project.imported ? "Original" : "Presenter"}
           disabled={draft.busy}
-          note={changesSinceRender(project, d).includes("length") ? "You changed the length. Apply edits to join the pieces; until then these are the old cuts."
+          note={changesSinceRender(project, d).includes("length") ? "You changed the length. Update video to join the pieces; until then these are the old cuts."
             : d?.edit && !editFits ? "Your edited cuts don't fit this voice or format, so the automatic cuts are used."
             : !d?.edit && !project.imported && changesSinceRender(project, d).some((c) => ["B-roll", "script", "format"].includes(c)) ? "These are the cuts of the last render. They are planned again when you render, because the settings changed."
             : undefined}
@@ -301,7 +315,7 @@ const SNAPS = [10, 15, 18, 20, 25, 30, 35, 50];
 
 /*
  * Drag (mouse, touch or pen) or use the arrow keys to place the caption baseline. The value is
- * saved with the project; Apply edits bakes it into the video.
+ * saved with the project; Update video bakes it into the video.
  */
 function CaptionPositionOverlay({ ratio }: { ratio: number }) {
   const { draft } = useStudio();
@@ -374,7 +388,7 @@ function CaptionPositionOverlay({ ratio }: { ratio: number }) {
         <div className="h-0.5 flex-1 rounded bg-accent shadow-[0_0_0_1px_rgb(255_255_255/0.4)]" />
       </div>
       <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs text-white/85 whitespace-nowrap">
-        Drag or use ↑ ↓ · hold Alt to skip snapping · then Apply edits
+        Drag up or down to move the captions
       </div>
     </div>
   );

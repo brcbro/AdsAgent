@@ -24,32 +24,37 @@ async function saved(page: Page) {
   await expect(page.getByText("All changes saved")).toBeVisible({ timeout: 5000 });
 }
 
-test("a render can be downloaded only after it is approved", async ({ page }) => {
+test("a video can be downloaded only after it is approved, in one step", async ({ page }) => {
   await page.goto("/studio/proj_ready");
-  const download = page.getByRole("button", { name: "Download", exact: true });
-  await expect(download).toBeDisabled();
   await page.getByTestId("review-button").click();
-  const dialog = page.getByRole("dialog", { name: "Review this render" });
-  await dialog.getByLabel("Reviewer").fill("Jonas");
-  // Asking for changes needs a comment.
-  await expect(dialog.getByRole("button", { name: "Request changes" })).toBeDisabled();
-  await dialog.getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByText("Approved for export")).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Review and download" });
+  await expect(dialog.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Approve and download" })).toBeDisabled();
+  await dialog.getByLabel("Your name").fill("Jonas");
+  // Asking for changes needs to say what.
+  await expect(dialog.getByRole("button", { name: "Ask for changes" })).toBeDisabled();
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Approve and download" }).click();
+  await download;
   const call = api.calls.find((c) => c.method === "POST" && c.path === "/api/projects/proj_ready/approval");
   expect(call?.body).toMatchObject({ state: "approved", by: "Jonas" });
-  await expect(download).toBeEnabled();
+  await expect(page.getByRole("dialog", { name: "Approved and ready" }).getByRole("button", { name: "Download", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
   await expect(page.getByTestId("review-button")).toHaveText(/Approved/);
 });
 
 test("presenter engine, motion, voice source, grain and colour match are saved with the project", async ({ page }) => {
   await page.goto("/studio/proj_draft");
-  await page.getByRole("tab", { name: "Settings" }).click();
-  await page.getByLabel("Avatar engine").selectOption("avatar_v");
+  await page.getByRole("tab", { name: "Presenter" }).click();
+  await page.getByRole("button", { name: /^More options/ }).click();
+  await page.getByLabel("Presenter quality").selectOption("avatar_v");
   await page.getByLabel("Gestures & expression").selectOption("calm");
-  await page.getByRole("radio", { name: "ElevenLabs audio" }).click();
+  await page.getByRole("radio", { name: "ElevenLabs" }).click();
   await page.getByLabel("ElevenLabs voice ID").fill("voice123");
+  await page.getByRole("tab", { name: "More" }).click();
+  await page.getByRole("button", { name: /^Picture finishing/ }).click();
   await page.getByRole("switch", { name: /Match presenter colours/ }).click();
-  await page.getByLabel("Concept name").fill("Concept1");
+  await page.getByLabel("File name").fill("Concept1");
   await saved(page);
   const body = lastSave("proj_draft");
   expect(body?.avatar).toMatchObject({ engine: "avatar_v", motionPreset: "calm", voiceSource: "elevenlabs", elevenLabsVoiceId: "voice123" });
@@ -60,6 +65,7 @@ test("presenter engine, motion, voice source, grain and colour match are saved w
 test("the shortest B-roll shot is a per-project setting", async ({ page }) => {
   await page.goto("/studio/proj_draft");
   await page.getByRole("tab", { name: "B-roll" }).click();
+  await page.getByRole("button", { name: /^More options/ }).click();
   await page.getByRole("group", { name: "Shortest B-roll shot" }).getByRole("radio", { name: "3s" }).click();
   await saved(page);
   expect(lastSave("proj_draft")?.brollMinClipMs).toBe(3000);
@@ -67,6 +73,7 @@ test("the shortest B-roll shot is a per-project setting", async ({ page }) => {
 
 test("presenters can be added to the shortlist from the HeyGen library", async ({ page }) => {
   await page.goto("/studio/proj_draft");
+  await page.getByRole("tab", { name: "Presenter" }).click();
   await page.locator("#avatar-change").click();
   const dialog = page.getByRole("dialog", { name: "Choose a presenter" });
   await dialog.getByRole("radio", { name: "HeyGen library" }).click();

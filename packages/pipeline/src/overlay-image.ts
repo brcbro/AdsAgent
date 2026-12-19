@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Resvg } from "@resvg/resvg-js";
-import { overlayFades, overlayFrame, overlayOrder, overlaySpan, overlayText, type Overlay, type ProjectMetadata } from "@ai-ads/core";
+import { FONTS_DIR, fontFace, overlayFades, overlayFrame, overlayOrder, overlaySpan, overlayText, type Overlay, type ProjectMetadata } from "@ai-ads/core";
 import { brandLogoFile, pngSize } from "./brand.js";
 import { assertScriptCompliant } from "./compliance.js";
 
@@ -10,18 +10,19 @@ import { assertScriptCompliant } from "./compliance.js";
  * Studio is what ends up in the video.
  */
 
-const FONT = { loadSystemFonts: true, defaultFontFamily: "Arial" };
+// Text uses the bundled typefaces; the system's are only there for emoji and other symbols.
+const FONT = { loadSystemFonts: true, fontDirs: [FONTS_DIR], defaultFontFamily: "Arimo" };
 const LINE = 1.2;
+const EMOJI_FONT = "Segoe UI Emoji";
 const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-type Type = { font: string; size: number; weight: 400 | 700 | 900 };
+type Type = { font: string; size: number; weight: 400 | 700 };
 const typeOf = (font: string | undefined, size: number): Type => ({
   font: font ?? "Arial",
   size,
-  // Arial Black is found as the heaviest Arial; Impact has a single weight.
-  weight: font === "Arial Black" ? 900 : font === "Impact" ? 400 : 700,
+  weight: fontFace(font).heavy ? 400 : 700,
 });
-const attrs = (t: Type) => `font-family="${esc(t.font)}" font-size="${t.size}" font-weight="${t.weight}"`;
+const attrs = (t: Type) => `font-family="${esc(t.font === EMOJI_FONT ? t.font : fontFace(t.font).family)}" font-size="${t.size * (fontFace(t.font).scale ?? 1)}" font-weight="${t.weight}"`;
 
 const widths = new Map<string, number>();
 function boxWidth(text: string, t: Type): number {
@@ -38,7 +39,6 @@ function boxWidth(text: string, t: Type): number {
 
 /** Characters the text fonts have: Latin letters, punctuation, € and ™. Emoji and other symbols are drawn on their own. */
 const SYMBOLS = /[^\u0000-\u024f\u2010-\u203a\u20ac\u2122]+/u;
-const EMOJI_FONT = "Segoe UI Emoji";
 
 /**
  * A line as pieces of plain text and symbols. In one piece, a single emoji would make the drawing library switch the
@@ -178,7 +178,7 @@ export function checkOverlays(meta: Pick<ProjectMetadata, "overlays">, logoFile 
     try { if (text) assertScriptCompliant(text); } catch (err) {
       throw new Error(`Overlay text: ${(err as Error).message.replace(/^Script blocked/, "blocked")}`);
     }
-    if (o.type === "logo" && !fs.existsSync(logoFile)) throw new Error("This video has a logo overlay, but no logo is uploaded. Add one under Overlays → Brand.");
+    if (o.type === "logo" && !fs.existsSync(logoFile)) throw new Error("This video has a logo overlay, but no logo is uploaded. Add one under Text & logo → Brand.");
   }
 }
 

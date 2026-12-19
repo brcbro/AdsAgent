@@ -12,6 +12,7 @@ import { usePlayhead } from "../playhead";
 import { useStudio } from "../studio-context";
 
 const ICON = { text: Type, logo: Image, cta: MousePointerClick, endcard: RectangleVertical };
+const FONT_LABEL: Record<OverlayFont, string> = { Arial: "Clean (like Arial)", "Arial Black": "Heavy (like Arial Black)", Impact: "Condensed (like Impact)", Georgia: "Elegant (like Georgia)", Poppins: "Modern (Poppins)" };
 const TYPES: Overlay["type"][] = ["text", "logo", "cta", "endcard"];
 
 export function OverlaysPanel() {
@@ -42,14 +43,14 @@ export function OverlaysPanel() {
 
   return (
     <>
-      <Section title="Overlays" description="Shown over the video, under the captions. Drag them in the preview to place them.">
+      <Section title="Text & logo" description="Add something, then drag it into place on the video.">
         <div className="grid grid-cols-2 gap-2">
           {TYPES.map((type) => {
             const Icon = ICON[type];
             return <Button key={type} size="sm" variant="secondary" disabled={!brand || overlays.length >= 30} onClick={() => add(type)}><Icon /> Add {OVERLAY_LABEL[type].toLowerCase()}</Button>;
           })}
         </div>
-        {!overlays.length ? <EmptyState icon={<Type />} title="No overlays yet" description="Add a headline, your logo, a button or an end card." /> : (
+        {!overlays.length ? <EmptyState icon={<Type />} title="Nothing added yet" description="A headline, your logo, a button, or a closing screen at the end." /> : (
           <ul className="space-y-2" aria-label="Overlays">
             {overlays.map((o) => {
               const Icon = ICON[o.type];
@@ -121,7 +122,7 @@ function OverlayEditor({ o, brand, now, onChange }: { o: Overlay; brand: Brand |
           <div>
             <Label htmlFor={`${id}-font`}>Font</Label>
             <Select id={`${id}-font`} value={o.font ?? "Arial"} onChange={(e) => onChange({ font: e.target.value as OverlayFont })}>
-              {OVERLAY_FONTS.map((f) => <option key={f}>{f}</option>)}
+              {OVERLAY_FONTS.map((f) => <option key={f} value={f}>{FONT_LABEL[f]}</option>)}
             </Select>
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
@@ -251,7 +252,7 @@ function BrandSection({ brand }: { brand: Brand }) {
       <div>
         <Label htmlFor="brand-font">Font</Label>
         <Select id="brand-font" value={form.font} onChange={(e) => { const next = { ...form, font: e.target.value as OverlayFont }; setForm(next); save(next); }}>
-          {OVERLAY_FONTS.map((f) => <option key={f}>{f}</option>)}
+          {OVERLAY_FONTS.map((f) => <option key={f} value={f}>{FONT_LABEL[f]}</option>)}
         </Select>
       </div>
       <div className="flex flex-wrap gap-x-5 gap-y-2">

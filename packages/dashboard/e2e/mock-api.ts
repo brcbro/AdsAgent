@@ -181,6 +181,7 @@ export async function mockApi(page: Page) {
       return json({ project: p, exported: b.state === "approved" ? "video/approved/Concept.mp4" : undefined });
     }
     if (method === "GET" && path.endsWith("/export")) return route.fulfill({ status: 403, json: { error: "Not approved" } });
+    if (method === "GET" && /\/export$/.test(path)) return route.fulfill({ body: "video", headers: { "content-type": "video/mp4", "content-disposition": "attachment; filename=video.mp4" } });
     if (method === "GET" && path.startsWith("/api/video/")) return route.fulfill({ status: 404, body: "" });
     if (method === "GET" && path.includes("/versions/") && path.endsWith("/video")) return route.fulfill({ status: 404, body: "" });
     if (method === "GET" && path === "/api/render-status") return json({ rendering: false });

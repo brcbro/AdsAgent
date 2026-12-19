@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { captionExport, captionLines, type Beat, type WordTimestamp } from "@ai-ads/core";
+import { FONTS_DIR, captionExport, captionLines, type Beat, type WordTimestamp } from "@ai-ads/core";
 import { ffmpegTimeoutMs, probeMediaDurationMs, runMedia } from "./media-exec.js";
 import {
   appendCtaArrowToAss,
@@ -357,7 +357,8 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
 
   filters.push(`${segLabels.join("")}concat=n=${segLabels.length}:v=1:a=0[vcat]`);
 
-  const assEsc = `'${assPath.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "'\\''")}'`;
+  const filterPath = (p: string) => `'${p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "'\\''")}'`;
+  const assEsc = filterPath(assPath);
   if (grain) filters.push(`[vcat]${grain}[vgrain]`);
   let picture = grain ? "vgrain" : "vcat";
   overlays.forEach((o, i) => {
@@ -371,7 +372,7 @@ export async function renderWithFfmpeg(input: FfmpegRenderInput): Promise<string
     filters.push(`[${picture}][ov${i}]overlay=x=W*${o.x / 100}-w/2:y=H*${o.y / 100}-h/2:eof_action=pass[vo${i}]`);
     picture = `vo${i}`;
   });
-  filters.push(`[${picture}]ass=filename=${assEsc}[vsub]`);
+  filters.push(`[${picture}]ass=filename=${assEsc}:fontsdir=${filterPath(FONTS_DIR)}[vsub]`);
   if (!skipCta && ctaBluePath && ctaWhitePath) {
     filters.push(
       ...ctaButtonOverlayFilters(

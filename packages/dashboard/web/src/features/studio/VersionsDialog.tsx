@@ -140,7 +140,7 @@ function VersionRow({ version, label, latest, previewing, checked, onPreview, on
           <p>This version becomes the current video, and its caption, music, B-roll and export settings come back.</p>
           {scriptChanged && (
             <p className="mt-2 rounded-md bg-warning-subtle p-2.5 text-warning">
-              It used a different script. The script and presenter are not restored, because Apply edits reuses the latest narration.
+              It used a different script. The script and presenter are not restored, because Update video reuses the latest narration.
             </p>
           )}
         </>

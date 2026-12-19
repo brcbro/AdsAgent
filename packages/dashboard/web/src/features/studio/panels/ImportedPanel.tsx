@@ -7,7 +7,7 @@ import { api, errorMessage } from "@/lib/api";
 import { keys, useStudioConfig } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
-import { Hint, Input, KeyValue, Label, ProgressBar, Section } from "@/components/ui/primitives";
+import { Disclosure, Hint, KeyValue, ProgressBar, Section } from "@/components/ui/primitives";
 import { IconButton } from "@/components/ui/button";
 import type { SequencePiece } from "@/lib/types";
 import { NewHookDialog } from "./NewHookDialog";
@@ -34,7 +34,7 @@ export function TranscribeButton() {
       const { project: next, words } = await api.transcribe(project.id);
       client.setQueryData(keys.project(project.id), next);
       await client.invalidateQueries({ queryKey: ["caption-preview", project.id] });
-      toast.success(`${words} words found`, { description: "Turn captions on in the Captions tab to show them." });
+      toast.success(`${words} words found`, { description: "Turn captions on under Captions to show them." });
     } catch (err) {
       toast.error("Couldn't get the words", { description: errorMessage(err) });
     } finally { setBusy(false); }
@@ -49,23 +49,11 @@ export function TranscribeButton() {
 
 /** The Script tab of an imported video: there is no script to voice, only what it already says. */
 export function ImportedPanel() {
-  const { project, draft } = useStudio();
+  const { project } = useStudio();
   const { spoken } = useCaptionWords();
   const source = project.imported!;
   return (
     <>
-      <Section title="Project">
-        <div>
-          <Label htmlFor="project-title">Name</Label>
-          <Input id="project-title" value={draft.draft!.title} onChange={(e) => draft.update({ title: e.target.value })} placeholder="Untitled video" />
-        </div>
-        <KeyValue items={[
-          { label: "Imported from", value: source.from === "meta" ? "Meta ad" : "File" },
-          ...(source.name ? [{ label: source.from === "meta" ? "Ad" : "File name", value: <span title={source.name}>{source.name}</span> }] : []),
-          { label: "Original size", value: `${source.width} × ${source.height}` },
-        ]} />
-        <Hint>Edit the cuts below the video, and add B-roll, overlays, captions or music. The original stays under Versions.</Hint>
-      </Section>
       <HookSection />
       <LengthSection />
       <Section title="What the video says">
@@ -73,6 +61,13 @@ export function ImportedPanel() {
           ? <p className="text-sm leading-relaxed whitespace-pre-wrap text-fg-secondary" lang="de">{spoken.map((w) => w.word).join(" ")}</p>
           : <><Hint>Needed only for captions made here. If the video already has captions in the picture, you can skip this.</Hint><TranscribeButton /></>}
       </Section>
+      <Disclosure title="Where it came from" hint={source.from === "meta" ? "Meta ad" : "File"}>
+        <KeyValue items={[
+          ...(source.name ? [{ label: source.from === "meta" ? "Ad" : "File name", value: <span title={source.name}>{source.name}</span> }] : []),
+          { label: "Original size", value: `${source.width} × ${source.height}` },
+        ]} />
+        <Hint>The untouched original stays under History.</Hint>
+      </Disclosure>
     </>
   );
 }
@@ -88,7 +83,7 @@ function HookSection() {
   );
 }
 
-/** The pieces the video is joined from: shorten it, cut a part out, or add a clip. Apply edits joins them. */
+/** The pieces the video is joined from: shorten it, cut a part out, or add a clip. Update video joins them. */
 function LengthSection() {
   const { project, draft } = useStudio();
   const own = useQuery({ queryKey: ["hook-end", project.id, "self"], queryFn: () => api.hookEnd(project.id), staleTime: 60_000 });
@@ -138,7 +133,7 @@ function LengthSection() {
       <Button size="sm" variant="ghost" onClick={() => set([...pieces, { source: "self", inMs: 0, outMs: total, label: "Original", sourceMs: total }], `piece-add:${Date.now()}`)}>
         <Plus /> Add a part of the original
       </Button>
-      <Hint>To cut something out of the middle, split the original into two parts with a gap between them. Apply edits joins the parts; your cut edits and caption fixes then start fresh.</Hint>
+      <Hint>To cut something out of the middle, split the original into two parts with a gap between them. Update video joins the parts; your cut edits and caption fixes then start fresh.</Hint>
     </Section>
   );
 }

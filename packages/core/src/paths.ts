@@ -7,6 +7,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 // Repo root = packages/core/src -> three levels up
 export const REPO_ROOT = path.resolve(here, "..", "..", "..");
+/** Typefaces that ship with the app (fontFaces.ts). */
+export const FONTS_DIR = path.resolve(here, "..", "assets", "fonts");
 export const DATA_DIR = path.join(REPO_ROOT, "data");
 export const BRIEFINGS_DIR = path.join(DATA_DIR, "briefings");
 export const ADS_DIR = path.join(DATA_DIR, "ads");

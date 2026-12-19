@@ -13,8 +13,8 @@ test("a finished video can be imported and opens as an editable project", async 
     words = [{ word: "Hallo", startMs: 0, endMs: 500 }];
     return r.fulfill({ json: { project: api.data.projects[0], words: 1 } });
   });
-  await page.goto("/studio/proj_ready");
-  await page.getByRole("button", { name: "New video" }).first().click();
+  await page.goto("/studio");
+  await page.getByRole("button", { name: "New video" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("radio", { name: "A finished video" }).click();
   await dialog.getByRole("button", { name: "Import video" }).click();
@@ -24,7 +24,8 @@ test("a finished video can be imported and opens as an editable project", async 
   await dialog.getByRole("button", { name: "Import video" }).click();
 
   await expect(page).toHaveURL(/\/studio\/import_1/);
-  await expect(page.getByText("Imported video", { exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Video" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Presenter" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Cut 2: Original, 5.0s" })).toBeVisible();
   await expect(page.locator("#script")).toHaveCount(0);
 

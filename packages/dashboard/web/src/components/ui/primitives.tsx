@@ -1,6 +1,6 @@
-import { useId, type InputHTMLAttributes, type ReactNode, type Ref, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useId, useState, type InputHTMLAttributes, type ReactNode, type Ref, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { Switch as RadixSwitch, ToggleGroup } from "radix-ui";
-import { Loader2, RotateCcw, Search, X } from "lucide-react";
+import { ChevronDown, Loader2, RotateCcw, Search, X } from "lucide-react";
 import { cn, type Tone } from "@/lib/format";
 import { Tip } from "./tooltip";
 
@@ -271,6 +271,23 @@ export function Section({ title, description, actions, children, className }:
         {actions}
       </div>
       <div className="space-y-4">{children}</div>
+    </section>
+  );
+}
+
+/** Settings most people never need, folded away under a plain heading. */
+export function Disclosure({ title, hint, defaultOpen = false, children }: { title: string; hint?: ReactNode; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section className="border-b border-line last:border-b-0">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-subtle">
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-fg">{title}</span>
+          {hint && <span className="mt-0.5 block text-xs text-fg-muted">{hint}</span>}
+        </span>
+        <ChevronDown className={cn("size-4 shrink-0 text-fg-muted transition-transform", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && <div className="space-y-4 px-4 pb-4">{children}</div>}
     </section>
   );
 }

@@ -40,7 +40,7 @@ export function RenderProgress() {
   const now = useNow(1000);
   const mine = render?.rendering && render.projectId === project.id;
   const isLocal = project.id.startsWith("local_") || project.avatar?.name === "Local waveform preview";
-  // "Apply edits" announces the reused source once; remember it for the rest of the render.
+  // "Update video" announces the reused source once; remember it for the rest of the render.
   const applyLatch = useRef(false);
   if (mine && /reusing saved source/i.test(render?.lastLine ?? "")) applyLatch.current = true;
   const isApply = !isLocal && applyLatch.current;
