@@ -190,6 +190,8 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
   app.post("/api/agent/jobs/:id/cancel", asyncHandler(async (req, res) => { try { res.json(await cancel(req.params.id)); } catch (err) { fail(res, err); } }));
   return {
     start: startWorker,
+    /** A video approved in the editor or on the Autopilot page needs no second approval in the queue. */
+    approveProject: (projectId: string, by: string) => { const job = store.jobsForProjects([projectId]).get(projectId); if (job) store.approveJob(job.id, by); },
     active,
     cancelProject: async (id: string) => { const job = active(); if (job?.projectId === id && !cancelingJob) await cancel(job.id); },
     close: () => { if (closing) return; closing = true; clearInterval(timer); void stopWorker().catch(console.error); store.close(); },

@@ -20,7 +20,7 @@ chosen defaults and the real costs. No passwords or API keys in this file or in 
 4. **Presenter**: choose **With a presenter** (says the hook on screen, then B-roll) or **Voice only** (ElevenLabs over B-roll the whole way). Only shortlisted stock presenters can be chosen; your own avatars (digital twins) always can.
 5. **Create video** (uses HeyGen credits). After that, **Update video** re-renders captions, music and B-roll without buying a new presenter clip.
 6. **Review & download**: enter your name and click **Approve and download**, or **Ask for changes** with a comment (*timestamp · what's off*).
-7. Only an approved video can be downloaded. The file is named `<Concept>_H1.mp4`, `<Concept>_H2.mp4` … (set **More → File name**). Approved files are also copied to `video/approved/`.
+7. Only an approved video can be downloaded. The file is named `<Concept>_H1_<code>.mp4`, `<Concept>_H2_<code>.mp4` … (keep the name when uploading to Meta: the code links the results back) (set **More → File name**). Approved files are also copied to `video/approved/`.
 
 A new render (or restoring an older version) always needs a new approval.
 

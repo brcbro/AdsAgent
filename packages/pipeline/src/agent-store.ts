@@ -195,6 +195,37 @@ export class AgentStore {
       this.message(sessionId, "user", brief); this.db.exec("COMMIT"); return job;
     } catch (err) { this.db.exec("ROLLBACK"); throw err; }
   }
+  /**
+   * Queues finished projects (script and settings already approved) for production, all or none. They share one chat that
+   * starts archived: these jobs are followed on the Autopilot page, not in the chat list.
+   */
+  enqueueProjects(title: string, items: Array<{ projectId: string; title: string; scriptDe: string; targetSeconds: number; avatarId?: string; avatarName?: string; rationale?: string; usedPatternIds?: string[] }>): AgentJob[] {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const base = Date.now();
+      const stamp = new Date(base).toISOString();
+      const session: AgentSession = { id: `chat_${randomUUID().replace(/-/g, "")}`, title: title.slice(0, 120), titleLocked: true, createdAt: stamp, archivedAt: stamp,
+        messages: [{ role: "user", text: title, at: stamp }] };
+      this.saveSession(session);
+      const jobs = items.map((item, i): AgentJob => {
+        // The queue runs in order of creation, so each job is a moment later than the one before.
+        const at = new Date(base + i).toISOString();
+        const job: AgentJob = { id: `job_${randomUUID().replace(/-/g, "")}`, projectId: item.projectId, sessionId: session.id, brief: title, title: item.title, targetSeconds: item.targetSeconds,
+          autoProduce: true, productionMode: item.avatarId ? "heygen" : "local", avatarId: item.avatarId, avatarName: item.avatarName, scriptDe: item.scriptDe, hasProject: true,
+          rationale: item.rationale, usedPatternIds: item.usedPatternIds?.length ? item.usedPatternIds : undefined,
+          status: "queued", stage: item.avatarId ? "avatar" : "voice", createdAt: at, updatedAt: at, attempts: 0, events: [{ at, text: "Approved brief queued for production" }] };
+        this.db.prepare("INSERT INTO jobs(id,status,created,doc) VALUES(?,?,?,?)").run(job.id, job.status, at, JSON.stringify(job));
+        return job;
+      });
+      this.db.exec("COMMIT"); return jobs;
+    } catch (err) { this.db.exec("ROLLBACK"); throw err; }
+  }
+  /** The newest job of each project. */
+  jobsForProjects(projectIds: string[]): Map<string, AgentJob> {
+    if (!projectIds.length) return new Map();
+    const rows = this.db.prepare(`SELECT doc, approved_at, approved_by FROM jobs WHERE json_extract(doc,'$.projectId') IN (${projectIds.map(() => "?").join(",")}) ORDER BY created`).all(...projectIds);
+    return new Map(rows.map((r) => { const job = this.toJob(r); return [job.projectId, job]; }));
+  }
   claim(owner: string, now = Date.now()): AgentJob | undefined {
     this.db.exec("BEGIN IMMEDIATE");
     try {

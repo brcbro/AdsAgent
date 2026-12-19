@@ -77,7 +77,29 @@ export function fixtures() {
   const metaConnections: Array<Record<string, unknown>> = [
     { id: "meta_client_b", platform: "meta", label: "Client B", accountIds: ["456"], enabled: true, source: "dashboard", tokenHint: "…9f3a", createdAt: iso(600), updatedAt: iso(600) },
   ];
-  return { projects, versions, agent, broll, music, ingest, metaConnections };
+  // Empty until a test sets it up.
+  const autopilot: Record<string, unknown> & { briefs: Array<Record<string, unknown>> } = {
+    setup: null, auto: true, llmConfigured: true, writing: null, writeError: null,
+    knows: { ads: 10, analysed: 0, briefs: 0, toHear: 10, accounts: 1 }, learn: { running: false, total: 0, done: 0, failed: [], error: null }, briefs: [],
+  };
+  return { projects, versions, agent, broll, music, ingest, metaConnections, autopilot };
+}
+
+/** A brief waiting for approval, as the server sends it. */
+export function autopilotBrief(): Record<string, unknown> {
+  const b = {
+    id: "brief_1", number: 1, status: "review", title: "Rules beat gut feeling", angle: "Discipline", persona: "Employees aged 25 to 45", painPoint: "Trades on impulse", promise: "A clear set of rules", tone: "professional",
+    hooks: [{ text: "Handelst du noch nach Bauchgefühl?", idea: "A question that hurts a little" }, { text: "Hör auf zu raten.", idea: "A command" }, { text: "Die meisten Trader haben keinen Plan.", idea: "A bold claim" }],
+    bodyDe: "Wir zeigen dir ein festes Regelwerk für jeden Handelstag.", ctaDe: "Klick jetzt auf den Link.", visualDirection: ["Desk with charts"], brollCategories: ["Trading"],
+    why: "Your best ad opened with a question, so this brief keeps that and sharpens it.", tests: "Whether a question beats a command.", usedPatternIds: [], sourceAdIds: ["meta:1"], sourceBriefs: [], sources: ["Batch #004 Ad 24_Hook B"],
+    format: "presenter", presenter: { id: "presenter_1", name: "Anna Office", ownership: "private" }, createdAt: iso(1), videos: [], projectIds: [],
+  };
+  return { ...b, checks: checksFor(b) };
+}
+function checksFor(b: Record<string, unknown>) {
+  const text = `${b.bodyDe} ${b.ctaDe}`;
+  const bad = text.match(/garantiert\w*/i);
+  return (b.hooks as unknown[]).map(() => ({ findings: bad ? [{ severity: "block", rule: "guarantee", match: bad[0], message: "Guarantees are not allowed for financial products." }] : [], chars: 300, seconds: 24 }));
 }
 
 export interface ApiCall { method: string; path: string; body: unknown }
@@ -106,6 +128,24 @@ export async function mockApi(page: Page) {
     const project = (id: string) => data.projects.find((p) => p.id === id);
     let m: RegExpMatchArray | null;
 
+    if (method === "GET" && path === "/api/autopilot") return json(data.autopilot);
+    if (method === "PUT" && path === "/api/autopilot/setup") { data.autopilot.setup = body; return json({ ok: true }); }
+    if (method === "PUT" && path === "/api/autopilot/auto") { data.autopilot.auto = (body as { on: boolean }).on; return json({ ok: true }); }
+    if (method === "POST" && path === "/api/autopilot/learn") return json({ ok: true }, 202);
+    if (method === "POST" && path === "/api/autopilot/briefs") { data.autopilot.briefs.unshift(autopilotBrief()); return json({ ok: true }, 202); }
+    if ((m = path.match(/^\/api\/autopilot\/briefs\/([^/]+)(?:\/(\w+))?$/))) {
+      const b = data.autopilot.briefs.find((x) => x.id === m![1])!;
+      const sent = body as Record<string, unknown>;
+      if (method === "PUT") { Object.assign(b, sent); return json({ checks: checksFor(b) }); }
+      if (m[2] === "rewrite") { Object.assign(b, sent.content as object, { title: "Rewritten title", notes: [sent.note] }); return json({ ok: true }, 202); }
+      if (m[2] === "skip") { Object.assign(b, { status: "skipped", skippedReason: sent.reason }); return json({ ok: true }); }
+      if (m[2] === "approve") {
+        const content = sent.content as { hooks: Array<{ text: string }> };
+        Object.assign(b, content, { status: "approved", approvedBy: sent.by, approvedAt: new Date().toISOString(),
+          videos: content.hooks.map((h, i) => ({ projectId: i ? `brief1_h${"abcde"[i]}` : "proj_ready", label: `Hook ${"ABCDE"[i]}`, hook: h.text, state: i ? "waiting" : "check", fileName: `B1_Rules_H${i + 1}_AF00000${i}.mp4`, code: `AF00000${i}`, ads: [] })) });
+        return json({ ok: true, projectIds: [] });
+      }
+    }
     if (method === "GET" && path === "/api/projects") return json(data.projects);
     if (method === "GET" && (m = path.match(/^\/api\/projects\/([^/]+)$/))) {
       const p = project(m[1]);

@@ -56,7 +56,13 @@ function countTeardowns(store: PerformanceStore) {
 }
 
 /** Ad performance: CSV inbox + Meta Marketing API sync (manual and nightly), leaderboard, manual project links, teardowns and the patterns KB. */
-export function registerPerformanceRoutes(app: express.Express): { close: () => void; metaVideo: MetaVideoLookup } {
+export function registerPerformanceRoutes(app: express.Express): {
+  close: () => void; metaVideo: MetaVideoLookup;
+  /** Called after every sync, once the ads it found have been analysed. */
+  onSynced: (listener: () => void) => void;
+  /** Analyses these ads now (waits for a run that is already going). */
+  analyse: (adIds: string[]) => Promise<TeardownReport>;
+} {
   const store = new PerformanceStore();
   // Meta connections are read on every sync, so one added in the dashboard is picked up without a restart.
   const connections = () => metaConnections(store);
@@ -67,6 +73,7 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
   let teardownCurrent: Promise<TeardownReport> | undefined;
   let lastTeardown: TeardownReport | undefined;
   const deps = teardownDeps();
+  const syncedListeners: Array<() => void> = [];
 
   const runTeardown = (adIds?: string[]) => {
     if (teardownCurrent) return teardownCurrent;
@@ -79,7 +86,8 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
     current = syncAll(store, { adapters: metaAdapters(store), google }).then((r) => {
       lastReport = r;
       // Teardowns spend LLM credits, so they run after the sync response and only when a provider key exists.
-      if (store.setting("teardownAuto", "1") === "1" && llmConfigured()) void runTeardown().catch(() => {});
+      const analysed = store.setting("teardownAuto", "1") === "1" && llmConfigured() ? runTeardown().catch(() => {}) : Promise.resolve();
+      void analysed.then(() => { for (const listener of syncedListeners) listener(); }).catch((err) => console.error("[performance] after sync:", err));
       return r;
     }).finally(() => { current = undefined; });
     return current;
@@ -405,5 +413,9 @@ export function registerPerformanceRoutes(app: express.Express): { close: () => 
     return { name: ad.name, url: null };
   };
 
-  return { metaVideo, close: () => { nightly.stop(); store.close(); } };
+  const analyse = async (adIds: string[]) => {
+    while (teardownCurrent) await teardownCurrent.catch(() => {});
+    return runTeardown(adIds);
+  };
+  return { metaVideo, analyse, onSynced: (listener) => { syncedListeners.push(listener); }, close: () => { nightly.stop(); store.close(); } };
 }

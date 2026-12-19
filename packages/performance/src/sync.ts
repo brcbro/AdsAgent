@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ADS_DIR, REPO_ROOT } from "@ai-ads/core";
+import { ADS_DIR, REPO_ROOT, adCode, adCodesIn } from "@ai-ads/core";
 import { importCsv } from "./adapters/csv-adapter.js";
 import type { AdAccount, AdMetricsDaily, Platform, PlatformAd as PlatformAdRow } from "./types.js";
 
@@ -14,6 +14,8 @@ export interface AdPlatformAdapter {
   listAccounts(): Promise<AdAccount[]>;
   listAds(accountId: string, seen?: string): Promise<PlatformAdRow[]>;
   fetchDailyMetrics(accountId: string, from: string, to: string): Promise<AdMetricsDaily[]>;
+  /** File names of the ads' uploaded videos, as far as they can be read. */
+  videoTitles?(adIds: string[]): Promise<Map<string, string>>;
 }
 import { computeScores } from "./score.js";
 import { evaluateOutcomes } from "./outcomes.js";
@@ -48,8 +50,27 @@ export function knownProjectIds(adsDir = ADS_DIR): string[] {
   } catch { return []; }
 }
 
-/** `{projectId}_{hook}_{cta}_{ratio}` naming from the exporter; longest project id wins so prefixes can't steal a match. */
+/** Meta ads that were opened in the editor: the project was made from the ad itself, so the link needs no name. */
+export function importedAdLinks(adsDir = ADS_DIR): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const id of knownProjectIds(adsDir)) {
+    try {
+      const adId = (JSON.parse(fs.readFileSync(path.join(adsDir, id, "metadata.json"), "utf8")) as { imported?: { adId?: string } }).imported?.adId;
+      if (adId && !out.has(adId)) out.set(adId, id);
+    } catch { /* no readable metadata */ }
+  }
+  return out;
+}
+
+/**
+ * The project an ad name belongs to: by the project id in it (`{projectId}_{hook}_{cta}_{ratio}`; the longest id wins,
+ * so prefixes can't steal a match), or by the code in an approved file's name.
+ */
 export function matchProject(adName: string, projectIds: string[]): { projectId: string; variantKey?: string } | undefined {
+  // The code first: it is exact, while a short id could be part of another word.
+  const codes = adCodesIn(adName);
+  const byCode = codes.length ? projectIds.find((id) => codes.includes(adCode(id))) : undefined;
+  if (byCode) return { projectId: byCode };
   const name = adName.toLowerCase();
   for (const id of projectIds) {
     const idx = name.indexOf(id.toLowerCase());
@@ -64,6 +85,8 @@ export function matchProject(adName: string, projectIds: string[]): { projectId:
 export interface SyncOptions {
   inboxDir?: string;
   projectIds?: string[];
+  /** Ad id → project made from that ad; read from data/ads unless `projectIds` is given. */
+  importedAds?: Map<string, string>;
   weights?: ScoreWeights;
   thresholds?: ScoreThresholds;
   /** Scoring window end (YYYY-MM-DD); defaults to the latest metric date so a stale export still scores. */
@@ -207,16 +230,47 @@ export async function syncPlatform(store: PerformanceStore, meta: AdPlatformAdap
   return reports;
 }
 
+const TITLE_LOOKUPS_PER_SYNC = 50;
+/**
+ * An ad can have any name; its uploaded video usually keeps the file's. Looks that up once for each running ad that has
+ * no project yet. Best effort: a token that can't read videos changes nothing else about the sync.
+ */
+export async function linkByVideoTitle(store: PerformanceStore, adapter: AdPlatformAdapter, opts: SyncOptions = {}): Promise<number> {
+  if (!adapter.videoTitles) return 0;
+  const projectIds = opts.projectIds ?? knownProjectIds();
+  const unlinked = store.manuallyUnlinkedAds();
+  let checked: Set<string>;
+  try { checked = new Set(JSON.parse(store.setting("videoTitlesChecked", "[]")) as string[]); } catch { checked = new Set(); }
+  const running = new Set(store.windowTotals(30, opts.until ?? store.latestMetricDate()).map((t) => t.adId));
+  const accounts = new Set(store.accounts().filter((a) => a.connectionId === adapter.connectionId).map((a) => a.id));
+  const todo = store.ads().filter((a) => a.platform === adapter.platform && accounts.has(a.accountId) && !a.projectId && running.has(a.id)
+    && !unlinked.has(a.id) && !checked.has(a.id) && !matchProject(a.name, projectIds)).slice(0, TITLE_LOOKUPS_PER_SYNC);
+  if (!todo.length) return 0;
+  let linked = 0;
+  try {
+    const titles = await adapter.videoTitles(todo.map((a) => a.id));
+    for (const [adId, title] of titles) {
+      checked.add(adId);
+      const link = matchProject(title, projectIds);
+      if (link) { store.linkAdToProject(adId, link.projectId, link.variantKey ?? null); linked++; }
+    }
+    store.setSetting("videoTitlesChecked", JSON.stringify([...checked]));
+  } catch { /* tried again with the next sync */ }
+  return linked;
+}
+
 /** Re-links unlinked ads to projects, then recomputes every score. */
 export function rescore(store: PerformanceStore, opts: SyncOptions = {}): Pick<SyncReport, "adsScored" | "winners" | "losers" | "fatigued" | "linked"> {
   const projectIds = opts.projectIds ?? knownProjectIds();
   let linked = 0;
   // An ad the user unlinked by hand stays unlinked even though its name still matches a project.
   const unlinked = store.manuallyUnlinkedAds();
+  const imported = opts.importedAds ?? (opts.projectIds ? new Map<string, string>() : importedAdLinks());
   for (const ad of store.ads()) {
     if (ad.projectId) { linked++; continue; }
     if (unlinked.has(ad.id)) continue;
-    const link = matchProject(ad.name, projectIds);
+    const fromImport = imported.get(ad.id);
+    const link = matchProject(ad.name, projectIds) ?? (fromImport ? { projectId: fromImport, variantKey: undefined } : undefined);
     if (link) { store.linkAdToProject(ad.id, link.projectId, link.variantKey ?? null); linked++; }
   }
   const now = new Date().toISOString();
@@ -247,7 +301,10 @@ export async function syncAll(store: PerformanceStore, opts: SyncOptions = {}): 
   report.files = importInbox(store, opts);
   const adapters = [...(opts.adapters ?? []), ...(opts.meta ? [opts.meta] : []), ...(opts.google ? [opts.google] : [])];
   const run = { ...opts, skipAccounts: opts.skipAccounts ?? new Set<string>() };
-  for (const adapter of adapters) report.accounts.push(...await syncPlatform(store, adapter, run));
+  for (const adapter of adapters) {
+    report.accounts.push(...await syncPlatform(store, adapter, run));
+    await linkByVideoTitle(store, adapter, opts);
+  }
   Object.assign(report, rescore(store, opts));
   return report;
 }

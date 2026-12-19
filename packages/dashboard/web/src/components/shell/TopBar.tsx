@@ -1,14 +1,15 @@
 import { NavLink, useNavigate } from "react-router";
 import { Popover } from "radix-ui";
-import { BarChart3, Bot, Clapperboard, HelpCircle, Library, Search, Settings } from "lucide-react";
+import { BarChart3, Bot, Clapperboard, HelpCircle, Library, Repeat, Search, Settings } from "lucide-react";
 import { cn, elapsed } from "@/lib/format";
-import { useAgentState, useProjects, useRenderStatus, useStudioConfig } from "@/lib/queries";
+import { useAgentState, useAutopilot, useProjects, useRenderStatus, useStudioConfig } from "@/lib/queries";
 import { useNow } from "@/lib/hooks";
 import { IconButton } from "../ui/button";
 import { Badge, Kbd } from "../ui/primitives";
 import { useShell } from "./shell-context";
 
 const NAV = [
+  { to: "/autopilot", label: "Autopilot", icon: Repeat },
   { to: "/studio", label: "Videos", icon: Clapperboard },
   { to: "/agent", label: "AI Agent", icon: Bot },
   { to: "/library", label: "Library", icon: Library },
@@ -20,11 +21,14 @@ export function TopBar() {
   const navigate = useNavigate();
   const agent = useAgentState().data;
   const activeJobs = agent?.jobs.filter((j) => j.status === "queued" || j.status === "running").length ?? 0;
+  // What waits for a person: a brief to decide on, and finished videos to check.
+  const briefs = useAutopilot().data?.briefs ?? [];
+  const waiting = briefs.filter((b) => b.status === "review").length + briefs.flatMap((b) => b.videos).filter((v) => v.state === "check").length;
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
   return (
     <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface/90 px-3 backdrop-blur max-sm:gap-1 max-sm:px-2 sm:gap-3 sm:px-4">
-      <NavLink to="/studio" className="flex shrink-0 items-center gap-2.5 rounded-md sm:pr-2" aria-label="Ad Factory Studio home">
+      <NavLink to="/studio" className="flex shrink-0 items-center gap-2.5 rounded-md max-sm:hidden sm:pr-2" aria-label="Ad Factory Studio home">
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg shadow-sm">
           <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden><path d="M8 5.5v13l10.5-6.5z" /></svg>
         </span>
@@ -41,14 +45,17 @@ export function TopBar() {
             aria-label={label}
             title={label}
             className={({ isActive }) => cn(
-              "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap transition-all duration-150 max-sm:h-10 max-sm:flex-col max-sm:justify-center max-sm:gap-0.5 max-sm:px-1 max-sm:text-[11px] lg:px-3",
+              "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium whitespace-nowrap transition-all duration-150 max-sm:h-10 max-sm:flex-col max-sm:justify-center max-sm:gap-0.5 max-sm:px-1 max-sm:text-[11px] max-[24rem]:px-0.5 max-[24rem]:text-[10px] lg:px-3",
               isActive ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg",
             )}
           >
             <Icon className="size-4" aria-hidden />
             <span>{label}</span>
+            {to === "/autopilot" && waiting > 0 && (
+              <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold text-accent-fg max-sm:absolute max-sm:top-0 max-sm:right-0" aria-label={`${waiting} waiting for you`}>{waiting}</span>
+            )}
             {to === "/agent" && activeJobs > 0 && (
-              <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold text-accent-fg" aria-label={`${activeJobs} active jobs`}>
+              <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold text-accent-fg max-sm:absolute max-sm:top-0 max-sm:right-0" aria-label={`${activeJobs} active jobs`}>
                 {activeJobs}
               </span>
             )}

@@ -9,6 +9,7 @@ import type { DashboardContext } from "./context.js";
 import { jsonErrorHandler } from "./http.js";
 import { renderState } from "./render-state.js";
 import { DASHBOARD_HOST, localOnlyGuard } from "./security.js";
+import { registerAutopilotRoutes } from "./routes/autopilot.js";
 import { registerAvatarRoutes } from "./routes/avatars.js";
 import { installLibrarySync, registerLibraryStorageRoutes } from "./library-sync.js";
 import { registerBrollRoutes } from "./routes/broll.js";
@@ -40,7 +41,7 @@ const ctx: DashboardContext = {
   agent: agentDashboard,
 };
 
-registerProjectRoutes(app);
+registerProjectRoutes(app, { onApproved: (id, by) => agentDashboard.approveProject(id, by) });
 registerProductionRoutes(app, ctx);
 registerAvatarRoutes(app);
 // The B-roll classifier waits while a manual render or an agent job runs (same rule as the worker's render lock).
@@ -54,6 +55,7 @@ registerLearningRoutes(app);
 registerOverlayRoutes(app);
 const performance = registerPerformanceRoutes(app);
 registerImportRoutes(app, performance.metaVideo, ctx);
+const autopilot = registerAutopilotRoutes(app, performance, { startWorker: () => agentDashboard.start() });
 
 app.use("/api", (_req, res) => { res.status(404).json({ error: "Unknown API route" }); });
 
@@ -91,8 +93,8 @@ const server = app.listen(PORT, DASHBOARD_HOST, () => {
   console.log(`  Output folder: video/${VIDEO_SESSION}/\n`);
 });
 
-process.on("SIGINT", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); performance.close(); server.close(); process.exit(0); });
-process.on("SIGTERM", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); performance.close(); server.close(); process.exit(0); });
+process.on("SIGINT", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); autopilot.close(); performance.close(); server.close(); process.exit(0); });
+process.on("SIGTERM", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); autopilot.close(); performance.close(); server.close(); process.exit(0); });
 
 server.on("error", async (err: NodeJS.ErrnoException) => {
   if (err.code === "EADDRINUSE") {

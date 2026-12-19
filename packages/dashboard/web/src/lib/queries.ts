@@ -37,6 +37,7 @@ export const keys = {
   agentArchived: ["agent-archived"] as const,
   agentWorker: ["agent-worker"] as const,
   agentSearch: (q: string) => ["agent-search", q] as const,
+  autopilot: ["autopilot"] as const,
   performance: ["performance"] as const,
   projectPerformance: ["project-performance"] as const,
   patterns: ["patterns"] as const,
@@ -117,6 +118,17 @@ export function useHeygenVoices(type: "public" | "private", enabled = true) {
 
 export function useVersions(id: string, enabled = true) {
   return useQuery({ queryKey: keys.versions(id), queryFn: () => api.versions(id), enabled, staleTime: 0 });
+}
+
+/** The brief-to-results loop. Quick while something is being written or made, slow otherwise. */
+export function useAutopilot() {
+  return useQuery({
+    queryKey: keys.autopilot, queryFn: api.autopilot,
+    refetchInterval: (q) => {
+      const s = q.state.data;
+      return s?.writing || s?.learn.running || s?.briefs.some((b) => b.videos.some((v) => v.state === "waiting" || v.state === "making")) ? 4_000 : 30_000;
+    },
+  });
 }
 
 /** Chat list and queue. Polls quickly only while a job is queued or running somewhere. */

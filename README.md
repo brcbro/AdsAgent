@@ -59,7 +59,7 @@ The UI is a React + Vite + Tailwind app in `packages/dashboard/web/`, built into
 `web/dist/` and served by the Express server. For UI work with hot reload, keep
 `pnpm dashboard` running and start `pnpm dashboard:dev` (http://localhost:5173, proxies the API).
 
-Pages: **Videos** (every video as a card; click one to edit it), **AI Agent** (chat, script review, job queue),
+Pages: **Autopilot** (brief → your approval → videos → Meta results → next brief), **Videos** (every video as a card; click one to edit it), **AI Agent** (chat, script review, job queue),
 **Library** (B-roll, music, avatars), **Performance** and **Settings** (service status, defaults, spending safeguards).
 The editor has the tools on the left in working order (Script, Presenter, B-roll, Captions, Text & logo, Music, More), the
 video with its timeline in the middle, and one highlighted button at the top right for the next step: **Create video**,
@@ -139,6 +139,21 @@ an unavailable default in `.env`. A generation stores its request key, audio ass
 and video ID beside its source clip. Retries resume the saved video or reuse the
 same idempotency key within the safe window; uncertain submissions older than
 23 hours pause for review rather than creating another paid video.
+
+### Autopilot
+
+For the person who runs the ads. Describe the offer once; then every round goes like this:
+
+1. **Brief.** The app writes hooks, script, call to action and the reason behind them, from your ads' results and earlier briefs.
+2. **You approve it** (edit it, send it back with a note, or reject it). Only this click spends HeyGen or ElevenLabs credits: one video per hook.
+3. **Videos are made** one after another by the worker, with B-roll, captions and music.
+4. **You check each video**, then download it and upload it in Meta Ads Manager **with its file name unchanged**. The app never uploads or changes anything on Meta.
+5. **Results.** The nightly sync recognises the ads by the code in the file name (`…_AF7K3QX2.mp4`), even when the ad has another name. A hook gets a
+   verdict after 1,000 impressions and €20 on at least three days, or when its ad has stopped.
+6. **Next brief.** With a verdict in and nothing waiting for approval, the next brief is written by itself (switch it off at the top of the page).
+
+**Learn the words** transcribes up to ten of your scored Meta ads per click (ElevenLabs credits), so briefs can build on what was said and not
+only on numbers. Code: `packages/pipeline/src/ad-briefs.ts`, `packages/dashboard/src/routes/autopilot.ts`, `packages/core/src/adCode.ts`.
 
 ### Fonts
 

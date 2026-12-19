@@ -186,6 +186,26 @@ export class MetaAdapter {
     return out;
   }
 
+  /** The titles of the ads' uploaded videos (Ads Manager uses the file name). Ads whose video can't be read are left out. */
+  async videoTitles(adIds: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (let i = 0; i < adIds.length; i += 50) {
+      const ids = adIds.slice(i, i + 50).map((id) => id.replace(/^meta:/, ""));
+      const ads = await this.get<Record<string, { creative?: { video_id?: string; object_story_spec?: { video_data?: { video_id?: string } }; asset_feed_spec?: { videos?: Array<{ video_id?: string }> } } }>>("", {
+        ids: ids.join(","), fields: "creative{video_id,object_story_spec{video_data{video_id}},asset_feed_spec{videos}}" });
+      for (const id of ids) {
+        const c = ads[id]?.creative;
+        const video = c?.object_story_spec?.video_data?.video_id ?? c?.asset_feed_spec?.videos?.[0]?.video_id ?? c?.video_id;
+        if (!video) continue;
+        try {
+          const { title } = await this.get<{ title?: string }>(video, { fields: "title" });
+          out.set(`meta:${id}`, title ?? "");
+        } catch (err) { if (err instanceof MetaApiError && err.rateLimited) throw err; }
+      }
+    }
+    return out;
+  }
+
   /**
    * Direct MP4 of an ad's video, or null for an ad without one. An ad names up to two copies: the one uploaded to the ad
    * account's library, readable with `ads_read`, and the one on the Page post, which needs access to the Page.

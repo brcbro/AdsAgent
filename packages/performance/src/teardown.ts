@@ -88,6 +88,8 @@ export function hashText(text: string): string {
 export interface ProjectMetadataLike {
   id: string; title?: string; scriptDe: string; fullAvatar?: boolean; fastCuts?: boolean; brollCutMs?: number;
   introMs?: number; captions?: { presetId?: string } | null; music?: { enabled?: boolean; volume?: number } | null; outputSpeed?: number;
+  /** Set for a finished video brought in from outside: its settings say nothing about how it was cut. */
+  imported?: unknown;
 }
 
 /** Visual facts from how the factory rendered the project; no video analysis needed. */
@@ -96,6 +98,7 @@ export function visualFromProject(meta: ProjectMetadataLike): TeardownVisual {
   const speed = meta.outputSpeed && meta.outputSpeed > 0 ? meta.outputSpeed : 1;
   const durationS = Math.round(((meta.introMs ?? 0) / 1000 + chars / 14) / speed);
   const cutMs = meta.brollCutMs ?? (meta.fastCuts ? 1200 : 2500);
+  if (meta.imported) return { visualStyle: "unknown", musicEnergy: "unknown" };
   const music = meta.music?.enabled === false ? "none" : (meta.music?.volume ?? 0.2) >= 0.3 ? "high" : (meta.music?.volume ?? 0.2) >= 0.15 ? "medium" : "low";
   if (meta.fullAvatar) return { visualStyle: "talking_head", talkingHeadRatio: 1, cutsPer10s: 0, hasTextOverlay: !!meta.captions, musicEnergy: music, durationS };
   return {

@@ -2,6 +2,7 @@ import type {
   CaptionWord, Cut,
   AgentJob, AgentSession, AvatarShortlist, MotionPreset, AgentSessionSummary, AgentState, ScriptCheck, WorkerInfo, AvatarPage, AvatarVoice, HeyGenVoice, LibraryImportReport, LibraryStorage, BrollClip, BrollImportResult, BrollIngestState, CaptionPreset, MusicTrack,
   Project, ProjectDraft, RenderStatus, RenderVersion, StudioConfig,
+  AutopilotSetup, AutopilotState, BriefContent, HookCheck,
   AdSeriesPoint, AskAnswer, DiagnosisFix, KbBriefing, MetaConnection, MetaConnectionInput, MetaConnectionTest, PatternsResponse, PerformanceOverview, PlatformAd, ProjectPerformance,
   Suggestion, SuggestionKind, SyncReport, Teardown, TeardownReport,
 } from "./types";
@@ -179,6 +180,17 @@ export const api = {
   },
 
   agentState: () => request<AgentState>("/api/agent/state"),
+
+  autopilot: () => request<AutopilotState>("/api/autopilot"),
+  autopilotSetup: (setup: AutopilotSetup) => request<{ ok: true }>("/api/autopilot/setup", { method: "PUT", json: setup }),
+  autopilotAuto: (on: boolean) => request<{ ok: true }>("/api/autopilot/auto", { method: "PUT", json: { on } }),
+  autopilotBrief: (note?: string) => request<{ ok: true }>("/api/autopilot/briefs", { json: { note } }),
+  autopilotSave: (id: string, content: BriefContent) => request<{ checks: HookCheck[] }>(`/api/autopilot/briefs/${enc(id)}`, { method: "PUT", json: content }),
+  autopilotRewrite: (id: string, note: string, content: BriefContent) => request<{ ok: true }>(`/api/autopilot/briefs/${enc(id)}/rewrite`, { json: { note, content } }),
+  autopilotSkip: (id: string, reason: string) => request<{ ok: true }>(`/api/autopilot/briefs/${enc(id)}/skip`, { json: { reason } }),
+  autopilotApprove: (id: string, body: { content: BriefContent; by: string; format: AutopilotSetup["format"]; presenterId?: string }) =>
+    request<{ ok: true; projectIds: string[] }>(`/api/autopilot/briefs/${enc(id)}/approve`, { json: body }),
+  autopilotLearn: () => request<{ ok: true }>("/api/autopilot/learn", { json: {} }),
 
   performance: () => request<PerformanceOverview>("/api/performance/overview"),
   performanceSync: () => request<SyncReport>("/api/performance/sync", { json: {} }),

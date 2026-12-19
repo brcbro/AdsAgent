@@ -489,6 +489,36 @@ export interface Suggestion {
   snapshot?: { at: string; percentile?: number; hookRate?: number; ctr?: number; cpa?: number; spend?: number };
   outcome?: { status: "pending" | "improved" | "flat" | "worse" | "won" | "mixed" | "lost"; summary: string; measuredAt: string; adIds: string[] };
 }
+/* Autopilot: pipeline/src/ad-briefs.ts and dashboard/src/routes/autopilot.ts */
+export interface AutopilotSetup {
+  offer: string; audience: string; rules: string; hooks: number; seconds: number; format: "presenter" | "voiceover";
+  presenter: { id: string; name: string; image?: string; gender?: string; ownership?: "public" | "private" } | null;
+}
+export interface BriefContent {
+  title: string; angle: string; persona: string; painPoint: string; promise: string; tone: string;
+  hooks: Array<{ text: string; idea: string }>; bodyDe: string; ctaDe: string; visualDirection: string[]; brollCategories: string[];
+}
+export interface HookCheck { findings: ComplianceFinding[]; chars: number; seconds: number }
+export interface HookResult {
+  projectId: string; label: string; impressions: number; spend: number; hookRate?: number; holdRate?: number; ctr?: number; cpa?: number; percentile: number; settled: boolean;
+}
+export type BriefVideoState = "waiting" | "making" | "failed" | "check" | "changes" | "ready" | "live" | "measured" | "missing";
+export interface BriefVideo {
+  projectId: string; label: string; hook: string; state: BriefVideoState; jobId?: string; detail?: string; error?: string; canRetry?: boolean;
+  fileName: string; code: string; ads: Array<{ id: string; name: string }>; result?: HookResult;
+}
+export interface AutopilotBrief extends BriefContent {
+  id: string; number: number; status: "review" | "approved" | "skipped"; why: string; tests: string; auto?: boolean; notes?: string[];
+  format: AutopilotSetup["format"]; presenter: AutopilotSetup["presenter"]; sourceBriefs: number[]; sources: string[];
+  createdAt: string; approvedAt?: string; approvedBy?: string; skippedReason?: string; checks: HookCheck[]; videos: BriefVideo[];
+  results?: { measuredAt: string; hooks: HookResult[]; average: { hookRate?: number; ctr?: number }; best?: string; summary: string; complete: boolean };
+}
+export interface AutopilotState {
+  setup: AutopilotSetup | null; auto: boolean; llmConfigured: boolean; writing: { since: string; what: "new" | "rewrite" } | null; writeError: string | null;
+  knows: { ads: number; analysed: number; briefs: number; toHear: number; accounts: number };
+  learn: { running: boolean; total: number; done: number; failed: string[]; error: string | null };
+  briefs: AutopilotBrief[];
+}
 export interface KbBriefing {
   id: string; angle: string; persona: string; painPoint: string; promise: string; tone: string; visualDirection: string[];
   hookConcepts: string[]; bodyConcept: string; ctaConcepts: string[]; source: string; usedPatternIds?: string[]; file: string; createdAt: string;

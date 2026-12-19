@@ -151,14 +151,12 @@ export function wordsFromScribe(words: ScribeWord[] | undefined, durationMs: num
   });
 }
 
-/** Listens to an imported video (ElevenLabs speech to text, paid) and stores its words for captions. */
-export async function transcribeImport(meta: ProjectMetadata, fetchImpl: typeof fetch = fetch): Promise<WordTimestamp[]> {
-  if (!meta.imported) throw userError("Only imported videos are transcribed");
-  const main = path.join(adDir(meta.id), "main.mp4");
-  const audio = path.join(adDir(meta.id), `transcribe-${process.pid}.mp3`);
-  const durationMs = await probeMediaDurationMs(main);
+/** What is said in a video (ElevenLabs speech to text, paid). */
+export async function transcribeVideo(file: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; words: WordTimestamp[] }> {
+  const audio = `${file}.transcribe-${process.pid}.mp3`;
+  const durationMs = await probeMediaDurationMs(file);
   try {
-    await runMedia(resolveFfmpegBin(), ["-v", "error", "-y", "-i", main, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", audio], { timeoutMs: ffmpegTimeoutMs(durationMs) });
+    await runMedia(resolveFfmpegBin(), ["-v", "error", "-y", "-i", file, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", audio], { timeoutMs: ffmpegTimeoutMs(durationMs) });
     const form = new FormData();
     form.set("model_id", config.elevenLabsTranscribeModel());
     form.set("language_code", config.elevenLabsLanguage());
@@ -172,10 +170,17 @@ export async function transcribeImport(meta: ProjectMetadata, fetchImpl: typeof 
     const data = await res.json() as { text?: string; words?: ScribeWord[] };
     const words = wordsFromScribe(data.words, durationMs);
     if (!words.length) throw userError("No speech was found in this video.");
-    // A video joined from pieces keeps these words for the join; the original's own words stay as they were.
-    if (!storeJoinedWords(meta.id, words)) fs.writeFileSync(transcriptFile(meta.id), JSON.stringify({ text: data.text, words }, null, 2));
-    return words;
+    return { text: data.text?.trim() || words.map((w) => w.word).join(" "), words };
   } finally { fs.rmSync(audio, { force: true }); }
+}
+
+/** Listens to an imported video and stores its words for captions. */
+export async function transcribeImport(meta: ProjectMetadata, fetchImpl: typeof fetch = fetch): Promise<WordTimestamp[]> {
+  if (!meta.imported) throw userError("Only imported videos are transcribed");
+  const { text, words } = await transcribeVideo(path.join(adDir(meta.id), "main.mp4"), fetchImpl);
+  // A video joined from pieces keeps these words for the join; the original's own words stay as they were.
+  if (!storeJoinedWords(meta.id, words)) fs.writeFileSync(transcriptFile(meta.id), JSON.stringify({ text, words }, null, 2));
+  return words;
 }
 
 /** Meta serves ad videos from its own CDN; anything else is refused. */

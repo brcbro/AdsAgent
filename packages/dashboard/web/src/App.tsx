@@ -20,6 +20,7 @@ import { Compass } from "lucide-react";
 const AgentPage = lazyPage(() => import("./features/agent/AgentPage"));
 const LibraryPage = lazyPage(() => import("./features/library/LibraryPage"));
 const SettingsPage = lazyPage(() => import("./features/settings/SettingsPage"));
+const AutopilotPage = lazyPage(() => import("./features/autopilot/AutopilotPage"));
 const PerformancePage = lazyPage(() => import("./features/performance/PerformancePage"));
 
 export function App() {
@@ -37,6 +38,7 @@ export function App() {
     "alt+3": () => navigate("/library"),
     "alt+4": () => navigate("/performance"),
     "alt+5": () => navigate("/settings"),
+    "alt+6": () => navigate("/autopilot"),
   });
 
   return (
@@ -58,6 +60,7 @@ export function App() {
             <Route path="/agent/:sessionId" element={<AgentPage />} />
             <Route path="/library" element={<Navigate to="/library/broll" replace />} />
             <Route path="/library/:tab" element={<LibraryPage />} />
+            <Route path="/autopilot" element={<AutopilotPage />} />
             <Route path="/performance" element={<PerformancePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={

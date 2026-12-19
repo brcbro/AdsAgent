@@ -5,7 +5,7 @@ import type express from "express";
 import { cachedAvatars } from "../../../pipeline/src/avatar-catalog.js";
 import {
   ADS_DIR, CAPTION_PRESETS, DATA_DIR, DEFAULT_MUSIC, MOTION_PRESETS, REPO_ROOT, SESSION_VIDEO_DIR, ProjectMetadata, captionExport, type WordTimestamp,
-  exportBaseName, isApproved, savedAvatarClip, savedSourceClip,
+  adCode, exportBaseName, isApproved, savedAvatarClip, savedSourceClip,
 } from "@ai-ads/core";
 import {
   approvedExportName, config, importedWords, listProjects, listRenderVersions, loadMetadata, publishApproved, publishToVideoFolder, renderVersionFile,
@@ -69,7 +69,8 @@ export function projectFile(id: string, file: string): string | null {
 }
 
 function exportName(meta: ProjectMetadata): string {
-  return exportBaseName(meta, meta.variantOf ? loadMetadata(meta.variantOf) : null);
+  // The code at the end is how the ad is recognised on Meta again (core/adCode.ts).
+  return `${exportBaseName(meta, meta.variantOf ? loadMetadata(meta.variantOf) : null)}_${adCode(meta.id)}`;
 }
 
 /**
@@ -127,7 +128,7 @@ export function withSourceClip(meta: ProjectMetadata) {
 }
 
 /** Project metadata, caption presets and model settings (no credentials). */
-export function registerProjectRoutes(app: express.Express): void {
+export function registerProjectRoutes(app: express.Express, opts: { onApproved?: (id: string, by: string) => void } = {}): void {
   // Every route with a project id in its path: the id becomes a folder name, so "..%2F.." and friends stop here.
   app.all(["/api/projects/:id", "/api/projects/:id/*", "/api/video/:id/*"], (req, res, next) => {
     if (!PROJECT_ID.test(String(req.params.id))) { res.status(400).json({ error: "Invalid project id" }); return; }
@@ -301,6 +302,7 @@ export function registerProjectRoutes(app: express.Express): void {
     if (body.state === "approved") exported = path.relative(REPO_ROOT, publishApproved(meta.id, file, exportName(meta)));
     else withdrawApproved(meta.id);
     saveMetadata(meta);
+    if (body.state === "approved") opts.onApproved?.(meta.id, by);
     res.json({ project: withSourceClip(meta), exported });
   });
 

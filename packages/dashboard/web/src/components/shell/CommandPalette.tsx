@@ -1,7 +1,7 @@
 import { Command } from "cmdk";
 import { Dialog } from "radix-ui";
 import { useNavigate } from "react-router";
-import { BarChart3, Bot, Clapperboard, Film, Keyboard, Moon, Music, Plus, Settings, Sun, Video, UserRound } from "lucide-react";
+import { BarChart3, Bot, Clapperboard, Film, Keyboard, Moon, Music, Plus, Repeat, Settings, Sun, UserRound, Video } from "lucide-react";
 import type { ReactNode } from "react";
 import { PROJECT_STATUS, relativeTime } from "@/lib/format";
 import { usePref } from "@/lib/prefs";
@@ -46,6 +46,7 @@ export function CommandPalette() {
                 </Item>
               </Group>
               <Group heading="Go to">
+                <Item icon={<Repeat />} onSelect={run(() => navigate("/autopilot"))} shortcut="Alt 6">Autopilot</Item>
                 <Item icon={<Clapperboard />} onSelect={run(() => navigate("/studio"))} shortcut="Alt 1">Studio</Item>
                 <Item icon={<Bot />} onSelect={run(() => navigate("/agent"))} shortcut="Alt 2">Agent</Item>
                 <Item icon={<Film />} onSelect={run(() => navigate("/library/broll"))} shortcut="Alt 3">B-roll library</Item>

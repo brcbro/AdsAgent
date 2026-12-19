@@ -26,7 +26,7 @@ export interface TeardownDeps {
 export interface TeardownRunOptions {
   /** Cap on LLM structure calls in one run; unchanged transcripts cost nothing. */
   maxLlmCalls?: number;
-  /** Only these ads (manual "Tear down" button); otherwise winners, losers and competitors. */
+  /** Only these ads (manual "Tear down" button); otherwise winners, losers, our own scored videos and competitors. */
   adIds?: string[];
   now?: string;
 }
@@ -51,7 +51,10 @@ export async function runTeardowns(store: PerformanceStore, deps: TeardownDeps, 
   const maxLlm = opts.maxLlmCalls ?? 10;
   const ads = new Map(store.ads().map((a) => [a.id, a]));
   const scores = store.scores();
-  const wanted = new Set(opts.adIds ?? scores.filter((s) => s.isWinner || s.isLoser).map((s) => s.adId));
+  // Winners and losers come first, so the cap never leaves them out in favour of our other videos.
+  const extremes = scores.filter((s) => s.isWinner || s.isLoser);
+  const own = scores.filter((s) => s.confidence !== "low" && ads.get(s.adId)?.projectId);
+  const wanted = new Set(opts.adIds ?? [...extremes, ...own].map((s) => s.adId));
   const creativesDir = deps.creativesDir ?? CREATIVES_DIR;
   // Counts an LLM call only when the structure must be (re)computed.
   const needsLlm = (existing: Teardown | undefined, transcript: string | undefined) => !existing?.structure || (transcript !== undefined && existing.transcriptHash !== hashOf(transcript));
@@ -62,7 +65,9 @@ export async function runTeardowns(store: PerformanceStore, deps: TeardownDeps, 
     if (!ad) continue;
     report.candidates++;
     const existing = store.teardown(adId);
-    const project = ad.projectId ? deps.loadProject(ad.projectId) : null;
+    const linked = ad.projectId ? deps.loadProject(ad.projectId) : null;
+    // An imported ad has no script until it was transcribed; until then it is analysed like any outside ad.
+    const project = linked?.scriptDe.trim() ? linked : null;
     if (project && needsLlm(existing, project.scriptDe.trim()) && report.llmCalls >= maxLlm) { report.skipped++; continue; }
     let t: Teardown;
     if (project) t = await teardownFromProject(adId, project, classify, existing);

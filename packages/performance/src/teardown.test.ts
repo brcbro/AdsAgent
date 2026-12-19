@@ -121,8 +121,8 @@ test("Runner tears down winners and losers, respects the LLM cap, picks up compe
     creativesDir: path.join(dir, "creatives"), competitorsDir: competitors,
   };
   const r1 = await runTeardowns(store, deps, { maxLlmCalls: 2, now: "2026-10-21T00:00:00Z" });
-  // Candidates: winners 6,7 + losers 0,1 + 1 competitor = 5. Cap 2: two own ads done, the rest skipped or without transcript.
-  assert.equal(r1.candidates, 5); assert.equal(r1.llmCalls, 2); assert.equal(r1.done, 2); assert.ok(r1.skipped >= 1);
+  // Candidates: winners 6,7 + losers 0,1 + our own 2–5 + 1 competitor = 9. Cap 2: both go to the losers, which come before the other own ads.
+  assert.equal(r1.candidates, 9); assert.equal(store.teardown("meta:0")?.status, "done"); assert.equal(store.teardown("meta:3"), undefined); assert.equal(r1.llmCalls, 2); assert.equal(r1.done, 2); assert.ok(r1.skipped >= 1);
   const r2 = await runTeardowns(store, deps, { maxLlmCalls: 10, now: "2026-10-21T00:00:00Z" });
   assert.equal(r2.skipped, 0); assert.equal(store.teardown("competitor:rival-hook")?.status, "done"); assert.equal(store.teardown("competitor:rival-hook")?.source, "competitor");
   assert.equal(store.teardown("meta:7")?.status, "needs_transcript", "external winner without a creative file");
