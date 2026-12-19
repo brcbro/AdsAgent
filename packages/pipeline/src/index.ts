@@ -26,4 +26,6 @@ export { editedBeats } from "./edited-cuts.js";
 export { assertScriptCompliant } from "./compliance.js";
 export { AdBriefContent, AutopilotSetup, BriefStore, approveBrief, briefEvidence, briefVideos, checkBrief, measureAll, writeBrief } from "./ad-briefs.js";
 export type { AdBrief, BriefResults, BriefVideo, BriefVideoState, HookResult } from "./ad-briefs.js";
+export { buildTeam, cleanName, nameFromLogin, personKey } from "./team.js";
+export type { Team, TeamActivity, TeamActivityKind, TeamPerson } from "./team.js";
 export { approvedExportName, publishApproved, withdrawApproved } from "./approved-exports.js";

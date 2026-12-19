@@ -3,6 +3,7 @@ import { AlertTriangle, CircleCheck, PencilLine, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/format";
+import { useReviewerName } from "@/lib/me";
 import type { AutopilotBrief, AutopilotSetup, BriefContent, HookCheck } from "@/lib/types";
 import { Button, IconButton } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
@@ -20,7 +21,7 @@ export function BriefReview({ brief, setup, rewriting, onDone, className }: { br
   const [content, setContent] = useState(() => contentOf(brief));
   const [checks, setChecks] = useState<HookCheck[]>(brief.checks);
   const [presenter, setPresenter] = useState(brief.presenter ?? setup.presenter);
-  const [by, setBy] = useState(() => localStorage.getItem("reviewerName") ?? "");
+  const { by, setBy, fixed, remember } = useReviewerName();
   const [ask, setAsk] = useState<"rewrite" | "skip" | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,7 +56,7 @@ export function BriefReview({ brief, setup, rewriting, onDone, className }: { br
       title: `Make ${n} video${n === 1 ? "" : "s"} from this brief?`, confirmLabel: `Make ${n} video${n === 1 ? "" : "s"}`,
       description: `${presenter?.name ?? "The presenter"} will record ${n} video${n === 1 ? "" : "s"} of about ${checks[0]?.seconds ?? setup.seconds} seconds each. This uses HeyGen credits for all ${n}. They are made one after another; you can close this page.`,
     })) return;
-    localStorage.setItem("reviewerName", by.trim());
+    remember();
     await run(async () => {
       await api.autopilotApprove(brief.id, { content, by: by.trim(), presenterId: presenter!.id });
       toast.success("Approved. The videos are being made.");
@@ -147,7 +148,7 @@ export function BriefReview({ brief, setup, rewriting, onDone, className }: { br
           </form>
         ) : (
           <div className="flex flex-wrap items-end gap-2">
-            <div className="w-48 max-sm:w-full"><Label htmlFor="brief-by">Your name</Label><Input id="brief-by" value={by} maxLength={80} placeholder="Who approves?" onChange={(e) => setBy(e.target.value)} /></div>
+            <div className="w-48 max-sm:w-full"><Label htmlFor="brief-by">Your name</Label><Input id="brief-by" value={by} readOnly={fixed} maxLength={80} placeholder="Who approves?" onChange={(e) => setBy(e.target.value)} /></div>
             <Button className="ml-auto max-sm:ml-0" variant="ghost" onClick={() => setAsk("skip")}>Reject</Button>
             <Button onClick={() => setAsk("rewrite")}><PencilLine /> Ask for changes</Button>
             <Button variant="primary" loading={busy} disabled={!!why} title={why ?? undefined} onClick={() => void approve()}><CircleCheck /> Approve and make {n} video{n === 1 ? "" : "s"}</Button>

@@ -11,13 +11,15 @@ import { CHARS_PER_SECOND, estimateScriptSeconds } from "../../pipeline/src/agen
 import { cachedAvatars } from "../../pipeline/src/avatar-catalog.js";
 import { checkScriptCompliance } from "../../pipeline/src/compliance.js";
 import { asyncHandler } from "./http.js";
+import { personOf } from "./team.js";
 import { MANUAL_RENDER_LOCK, removeManualRenderLock, restoreCanceledRender, stopProcessTree, writeManualRenderLock } from "./render-state.js";
 
 const JOB_PAGE = 50;
 /** The worker panel only ever shows the end of the log; reading more than this from disk per poll is wasted work. */
 const LOG_TAIL_BYTES = 256 * 1024;
 
-function reviewerName(): string {
+/** For an approval by somebody who gave no name. */
+function serverUser(): string {
   try { return os.userInfo().username; } catch { return "dashboard"; }
 }
 
@@ -98,7 +100,7 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
     if (typeof req.query.q === "string") return res.json({ ids: store.searchSessions(req.query.q) });
     res.json(store.sessionSummaries());
   });
-  app.post("/api/agent/sessions", (_req, res) => res.json(store.newSession()));
+  app.post("/api/agent/sessions", (req, res) => res.json(store.newSession(personOf(req))));
   app.get("/api/agent/sessions/:id", (req, res) => {
     const s = store.session(req.params.id);
     if (!s) return res.status(404).json({ error: "Chat not found" });
@@ -129,7 +131,7 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
     if (voiceId && !/^[A-Za-z0-9_-]{6,80}$/.test(voiceId)) return res.status(400).json({ error: "Invalid HeyGen voice" });
     const voiceName = voiceId && typeof req.body?.voiceName === "string" ? req.body.voiceName.slice(0, 120) : undefined;
     try { const job = store.enqueue(req.params.id, message.trim(), seconds, req.body?.autoProduce !== false,
-      { productionMode, avatarId: avatar.avatar_id, avatarName: avatar.avatar_name, voiceId: voiceId || undefined, voiceName }); startWorker(); res.json(job); }
+      { productionMode, avatarId: avatar.avatar_id, avatarName: avatar.avatar_name, voiceId: voiceId || undefined, voiceName, createdBy: personOf(req) }); startWorker(); res.json(job); }
     catch (err) { fail(res, err); }
   });
   app.get("/api/agent/jobs", (req, res) => {
@@ -151,7 +153,7 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
     if (current?.status === "done") {
       if (!current.quality) return res.status(409).json({ error: "This job answered in the chat; there is no video to approve" });
       if (current.approvedAt) return res.status(409).json({ error: "This video is already approved" });
-      if (!store.approveJob(current.id, reviewerName())) return res.status(409).json({ error: "This video could not be approved" });
+      if (!store.approveJob(current.id, personOf(req) ?? serverUser())) return res.status(409).json({ error: "This video could not be approved" });
       return res.json(store.job(current.id));
     }
     if (current?.status !== "script_review") return res.status(409).json({ error: "Nothing awaiting approval for this job" });

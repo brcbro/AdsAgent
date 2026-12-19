@@ -5,6 +5,7 @@ import { assertScriptCompliant, buildHookVariants, checkOverlays, correctedCapti
 import type { DashboardContext } from "../context.js";
 import { asyncHandler } from "../http.js";
 import { renderState, restoreCanceledRender, startProduce, stopProduce } from "../render-state.js";
+import { editedBy, personOf } from "../team.js";
 import { mergeClientMetadata } from "./projects.js";
 
 function mergeMusic(meta: ProjectMetadata): NonNullable<ProjectMetadata["music"]> {
@@ -26,9 +27,10 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
    * outputFile keep their on-disk values; a partial body never wipes the script or the presenter),
    * then validated. A project known only by its folder starts from an empty record.
    */
-  function prepareRender(id: string, body: unknown, status: "generating" | "rendering") {
+  function prepareRender(req: express.Request, id: string, body: unknown, status: "generating" | "rendering") {
     const existing = loadMetadata(id);
-    const merged = mergeClientMetadata(existing ?? {}, body, id);
+    const merged: Record<string, unknown> = { ...mergeClientMetadata(existing ?? {}, body, id), ...editedBy(req) };
+    if (!existing) merged.createdBy = personOf(req);
     // New recordings always use the presenter's HeyGen voice; older projects may still name ElevenLabs.
     if (status === "generating" && merged.avatar) merged.avatar = { ...(merged.avatar as ProjectMetadata["avatar"]), voiceSource: undefined, elevenLabsVoiceId: undefined };
     merged.status = status;
@@ -72,7 +74,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     const id = req.params.id;
     const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
     // Avatar videos: presenter for the hook, then B-roll for the body (no fixed length or whole-video mode).
-    const result = prepareRender(id, { ...body, avatarUntil: "hook", fullAvatar: false }, "generating");
+    const result = prepareRender(req, id, { ...body, avatarUntil: "hook", fullAvatar: false }, "generating");
     if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
     const meta = result.data;
     const problem = cannotProduce(meta);
@@ -92,7 +94,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });
     const id = req.params.id;
     const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
-    const result = prepareRender(id, { ...body, avatarUntil: "hook", fullAvatar: false }, "generating");
+    const result = prepareRender(req, id, { ...body, avatarUntil: "hook", fullAvatar: false }, "generating");
     if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
     const parent = result.data;
     const problem = cannotProduce(parent);
@@ -116,7 +118,11 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
     }
 
     saveMetadata(parent);
-    for (const v of variants) saveMetadata({ ...v, status: "generating" });
+    // A new variant is made by whoever asked for it; one that is made again keeps its maker.
+    for (const v of variants) {
+      const before = loadMetadata(v.id);
+      saveMetadata({ ...v, status: "generating", createdBy: before ? before.createdBy : personOf(req) });
+    }
     start([parent.id, ...variants.map((v) => v.id)], { shuffleBroll: true });
     res.json({ ok: true, status: "started", ids: [parent.id, ...variants.map((v) => v.id)] });
   });
@@ -125,7 +131,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
   app.post("/api/projects/:id/recaption", (req, res) => {
     if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });
 
-    const result = prepareRender(req.params.id, req.body, "rendering");
+    const result = prepareRender(req, req.params.id, req.body, "rendering");
     if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
     const meta = result.data;
     if (!savedSourceClip(meta.id, meta.videoFormat)) {

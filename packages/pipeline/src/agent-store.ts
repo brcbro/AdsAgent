@@ -13,11 +13,13 @@ export interface AgentSession {
   titleLocked?: boolean;
   /** Archived chats are hidden from the list; their jobs stay in the queue history. */
   archivedAt?: string;
+  /** Who started the chat, by name. */
+  createdBy?: string;
 }
 /** What the chat list needs: everything but the message history. */
 export interface AgentSessionSummary {
   id: string; title: string; createdAt: string; updatedAt: string; messageCount: number; lastMessage?: AgentMessage;
-  titleLocked?: boolean; archivedAt?: string;
+  titleLocked?: boolean; archivedAt?: string; createdBy?: string;
 }
 export interface AgentJob {
   id: string; sessionId: string; projectId: string; brief: string; targetSeconds: number; autoProduce: boolean;
@@ -25,6 +27,8 @@ export interface AgentJob {
   productionMode?: "local" | "heygen"; avatarId?: string; avatarName?: string;
   /** HeyGen voice for the presenter (own or HeyGen library voice). */
   voiceId?: string; voiceName?: string;
+  /** Who sent the brief, by name; the video made from it carries the same name. */
+  createdBy?: string;
   createdAt: string; updatedAt: string; attempts: number; scriptDe?: string; title?: string; reply?: string;
   visualPlan?: string[]; quality?: QualityReport; error?: string; allowVoiceRetry?: boolean;
   /** A project folder exists under data/ads once narration starts, so the Studio can open it even if the render stopped. */
@@ -76,7 +80,8 @@ export class AgentStore {
   private summary(s: AgentSession): AgentSessionSummary {
     const last = s.messages[s.messages.length - 1];
     return { id: s.id, title: s.title, createdAt: s.createdAt, updatedAt: last?.at ?? s.createdAt, messageCount: s.messages.length,
-      lastMessage: last, ...(s.titleLocked ? { titleLocked: true } : {}), ...(s.archivedAt ? { archivedAt: s.archivedAt } : {}) };
+      lastMessage: last, ...(s.titleLocked ? { titleLocked: true } : {}), ...(s.archivedAt ? { archivedAt: s.archivedAt } : {}),
+      ...(s.createdBy ? { createdBy: s.createdBy } : {}) };
   }
   private hasActiveJob(sessionId: string, statuses = "('queued','running')"): boolean {
     return !!this.db.prepare(`SELECT 1 FROM jobs WHERE status IN ${statuses} AND json_extract(doc,'$.sessionId')=?`).get(sessionId);
@@ -107,14 +112,14 @@ export class AgentStore {
     return s;
   }
   saveSession(s: AgentSession) { this.db.prepare("INSERT INTO sessions(id,doc) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET doc=excluded.doc").run(s.id, JSON.stringify(s)); }
-  /** Opens a chat. An existing empty chat is reused so "New chat" never piles up blank conversations. */
-  newSession(): AgentSession {
-    const empty = this.db.prepare("SELECT doc FROM sessions WHERE json_extract(doc,'$.archivedAt') IS NULL AND json_array_length(doc,'$.messages')=0 ORDER BY rowid DESC LIMIT 1").get();
+  /** Opens a chat. The person's own empty chat is reused so "New chat" never piles up blank conversations; a colleague's is not. */
+  newSession(createdBy?: string): AgentSession {
+    const empty = this.db.prepare("SELECT doc FROM sessions WHERE json_extract(doc,'$.archivedAt') IS NULL AND json_array_length(doc,'$.messages')=0 AND json_extract(doc,'$.createdBy') IS ? ORDER BY rowid DESC LIMIT 1").get(createdBy ?? null);
     if (empty) {
       const s: AgentSession = JSON.parse(String(empty.doc));
       if (!this.hasActiveJob(s.id, ACTIVE)) return s;
     }
-    const s = { id: `chat_${randomUUID().replace(/-/g, "")}`, title: "New chat", createdAt: new Date().toISOString(), messages: [] };
+    const s = { id: `chat_${randomUUID().replace(/-/g, "")}`, title: "New chat", createdAt: new Date().toISOString(), messages: [], ...(createdBy ? { createdBy } : {}) };
     this.saveSession(s); return s;
   }
   message(id: string, role: "user" | "assistant", text: string) {
@@ -174,7 +179,7 @@ export class AgentStore {
    * new brief, so a chat never carries two pending reviews; a queued or running job still blocks.
    */
   enqueue(sessionId: string, brief: string, targetSeconds: number, autoProduce: boolean,
-    production: { productionMode?: "local" | "heygen"; avatarId?: string; avatarName?: string; voiceId?: string; voiceName?: string } = {}): AgentJob {
+    production: { productionMode?: "local" | "heygen"; avatarId?: string; avatarName?: string; voiceId?: string; voiceName?: string; createdBy?: string } = {}): AgentJob {
     if (production.productionMode && !["local", "heygen"].includes(production.productionMode)) throw new Error("Invalid production mode");
     if (production.productionMode === "heygen" && !production.avatarId?.trim()) throw new Error("Choose a HeyGen avatar first");
     this.db.exec("BEGIN IMMEDIATE");
@@ -190,6 +195,7 @@ export class AgentStore {
       const job: AgentJob = { id: `job_${uid}`, projectId: `agent_${uid}`, sessionId, brief, targetSeconds, autoProduce,
         productionMode: production.productionMode ?? "local", ...(production.productionMode === "heygen" ? { avatarId: production.avatarId, avatarName: production.avatarName,
           ...(production.voiceId ? { voiceId: production.voiceId, voiceName: production.voiceName } : {}) } : {}),
+        ...(production.createdBy ? { createdBy: production.createdBy } : {}),
         status: "queued", stage: "script", createdAt: stamp, updatedAt: stamp, attempts: 0, events: [{ at: stamp, text: "Brief saved to the persistent queue" }] };
       this.db.prepare("INSERT INTO jobs(id,status,created,doc) VALUES(?,?,?,?)").run(job.id, job.status, stamp, JSON.stringify(job));
       this.message(sessionId, "user", brief); this.db.exec("COMMIT"); return job;

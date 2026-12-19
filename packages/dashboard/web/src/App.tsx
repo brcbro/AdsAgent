@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router"
 import { ErrorBoundary } from "./components/shell/ErrorBoundary";
 import { TopBar } from "./components/shell/TopBar";
 import { ConnectionBanner } from "./components/shell/ConnectionBanner";
+import { NameBanner } from "./components/shell/NameDialog";
 import { CommandPalette } from "./components/shell/CommandPalette";
 import { ShortcutsDialog } from "./components/shell/ShortcutsDialog";
 import { useShell } from "./components/shell/shell-context";
@@ -22,6 +23,7 @@ const LibraryPage = lazyPage(() => import("./features/library/LibraryPage"));
 const SettingsPage = lazyPage(() => import("./features/settings/SettingsPage"));
 const AutopilotPage = lazyPage(() => import("./features/autopilot/AutopilotPage"));
 const PerformancePage = lazyPage(() => import("./features/performance/PerformancePage"));
+const TeamPage = lazyPage(() => import("./features/team/TeamPage"));
 
 export function App() {
   const shell = useShell();
@@ -39,6 +41,7 @@ export function App() {
     "alt+4": () => navigate("/performance"),
     "alt+5": () => navigate("/settings"),
     "alt+6": () => navigate("/autopilot"),
+    "alt+7": () => navigate("/team"),
   });
 
   return (
@@ -48,6 +51,7 @@ export function App() {
       </a>
       <TopBar />
       <ConnectionBanner />
+      <NameBanner />
       <main id="main" className="min-h-0 flex-1">
         {/* Per-page boundary: a failing view keeps the top bar, and navigating away resets it. */}
         <ErrorBoundary key={location.pathname}>
@@ -62,6 +66,7 @@ export function App() {
             <Route path="/library/:tab" element={<LibraryPage />} />
             <Route path="/autopilot" element={<AutopilotPage />} />
             <Route path="/performance/*" element={<PerformancePage />} />
+            <Route path="/team" element={<TeamPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={
               <EmptyState

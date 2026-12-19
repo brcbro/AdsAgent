@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Archive, Bot, Copy, Download, Film, Hash, MoreHorizontal, Pencil, Plus, TrendingDown, Trophy, UserRound } from "lucide-react";
 import { api, errorMessage, exportUrl, videoUrl } from "@/lib/api";
 import { cn, isBusy, PROJECT_STATUS, relativeTime } from "@/lib/format";
+import { samePerson, useMe } from "@/lib/me";
 import { copyText, useInView } from "@/lib/hooks";
 import { keys, useProjectPerformance, useProjects } from "@/lib/queries";
 import type { Project, ProjectPerformance } from "@/lib/types";
@@ -27,7 +28,7 @@ const FILTERS: Record<Filter, { label: string; match: (p: Project) => boolean }>
   imported: { label: "Imported ads", match: (p) => !!p.imported },
 };
 
-const GRID = "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-4 sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]";
+export const VIDEO_GRID = "grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-4 sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))]";
 
 /** Home: every video as a card. Click one to edit it. */
 export function VideosPage() {
@@ -36,14 +37,23 @@ export function VideosPage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("recent");
+  const me = useMe();
+  const [maker, setMaker] = useState("");
   const all = projects.data ?? [];
+  // One entry per person, in the spelling used last, with you first.
+  const makers = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const p of projects.data ?? []) if (p.createdBy && !names.has(p.createdBy.toLowerCase())) names.set(p.createdBy.toLowerCase(), p.createdBy);
+    return [...names.values()].sort((a, b) => Number(samePerson(b, me.name)) - Number(samePerson(a, me.name)) || a.localeCompare(b));
+  }, [projects.data, me.name]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (projects.data ?? [])
       .filter((p) => FILTERS[filter].match(p))
-      .filter((p) => !q || `${p.title} ${p.id} ${p.avatar?.name ?? ""}`.toLowerCase().includes(q))
+      .filter((p) => !maker || samePerson(p.createdBy, maker))
+      .filter((p) => !q || `${p.title} ${p.id} ${p.avatar?.name ?? ""} ${p.createdBy ?? ""}`.toLowerCase().includes(q))
       .sort((a, b) => (sort === "name" ? (a.title || a.id).localeCompare(b.title || b.id) : (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "")));
-  }, [projects.data, query, filter, sort]);
+  }, [projects.data, query, filter, sort, maker]);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -59,7 +69,7 @@ export function VideosPage() {
           </div>
         </div>
         {projects.isPending ? (
-          <div className={GRID}>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="aspect-[4/5] rounded-xl" />)}</div>
+          <div className={VIDEO_GRID}>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="aspect-[4/5] rounded-xl" />)}</div>
         ) : !all.length ? (
           <EmptyState icon={<Film />} title="Create your first video" description="Write a script and choose a presenter, bring in a finished ad, or let the AI Agent make one for you." />
         ) : (
@@ -72,7 +82,15 @@ export function VideosPage() {
                   return n || f === "all" ? <Chip key={f} active={filter === f} onClick={() => setFilter(f)} count={n}>{FILTERS[f].label}</Chip> : null;
                 })}
               </div>
-              <div className="ml-auto w-36">
+              {makers.length > 0 && (
+                <div className="ml-auto w-44">
+                  <Select aria-label="Made by" value={maker} onChange={(e) => setMaker(e.target.value)}>
+                    <option value="">Made by anyone</option>
+                    {makers.map((m) => <option key={m} value={m}>{samePerson(m, me.name) ? `${m} (you)` : m}</option>)}
+                  </Select>
+                </div>
+              )}
+              <div className={cn("w-36", !makers.length && "ml-auto")}>
                 <Select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                   <option value="recent">Last edited</option>
                   <option value="name">Name (A–Z)</option>
@@ -80,7 +98,7 @@ export function VideosPage() {
               </div>
             </div>
             {shown.length
-              ? <ul className={GRID} aria-label="Videos">{shown.map((p) => <VideoCard key={p.id} project={p} />)}</ul>
+              ? <ul className={VIDEO_GRID} aria-label="Videos">{shown.map((p) => <VideoCard key={p.id} project={p} />)}</ul>
               : <p className="py-16 text-center text-sm text-fg-muted">No videos match. Try another search or filter.</p>}
           </>
         )}
@@ -89,7 +107,7 @@ export function VideosPage() {
   );
 }
 
-function VideoCard({ project }: { project: Project }) {
+export function VideoCard({ project }: { project: Project }) {
   const perf = useProjectPerformance().data?.[project.id];
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -195,6 +213,7 @@ function VideoCard({ project }: { project: Project }) {
             <span className="truncate">{relativeTime(project.updatedAt)}</span><span aria-hidden>·</span><span>{project.aspectRatio ?? "16:9"}</span>
             {project.variantLabel && <><span aria-hidden>·</span><span>{project.variantLabel}</span></>}
           </div>
+          {project.createdBy && <div className="truncate text-xs text-fg-muted" data-testid="made-by">by {project.createdBy}</div>}
           {perf && <PerformanceStrip perf={perf} />}
         </div>
         <div className="absolute top-1.5 right-1.5 z-10">

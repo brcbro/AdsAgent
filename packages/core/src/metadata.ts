@@ -223,6 +223,10 @@ export const ProjectMetadata = z.object({
   error: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /** Who made it, by name (dashboard/src/team.ts). Unset for work from before names were recorded. */
+  createdBy: z.string().max(80).optional(),
+  /** The last person to change it, and when; `updatedAt` also moves when the pipeline saves. */
+  lastEdit: z.object({ by: z.string().max(80), at: z.string() }).optional(),
   outputFile: z.string().optional(),
   /** When the current final.mp4 was rendered; an approval names the render it is for. */
   renderedAt: z.string().optional(),

@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from "react-router";
 import { Popover } from "radix-ui";
-import { BarChart3, Bot, Clapperboard, HelpCircle, Library, Repeat, Search, Settings } from "lucide-react";
+import { BarChart3, Bot, Clapperboard, HelpCircle, Library, Repeat, Search, Settings, Users } from "lucide-react";
 import { cn, elapsed } from "@/lib/format";
 import { useAgentState, useAutopilot, useProjects, useRenderStatus, useStudioConfig } from "@/lib/queries";
 import { useNow } from "@/lib/hooks";
@@ -14,6 +14,7 @@ const NAV = [
   { to: "/agent", label: "AI Agent", icon: Bot },
   { to: "/library", label: "Library", icon: Library },
   { to: "/performance", label: "Performance", icon: BarChart3 },
+  { to: "/team", label: "Team", icon: Users },
 ];
 
 export function TopBar() {
@@ -37,7 +38,7 @@ export function TopBar() {
         </span>
       </NavLink>
 
-      <nav aria-label="Primary" className="mx-auto flex items-center gap-0.5 rounded-lg border border-line bg-subtle p-1 sm:gap-1">
+      <nav aria-label="Primary" className="mx-auto flex items-center gap-0.5 rounded-lg border border-line bg-subtle p-1 max-[26rem]:gap-0 max-[26rem]:p-0.5 sm:gap-1">
         {NAV.map(({ to, label, icon: Icon }) => (
           <NavLink
             key={to}
@@ -45,12 +46,12 @@ export function TopBar() {
             aria-label={label}
             title={label}
             className={({ isActive }) => cn(
-              "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm sm:max-md:px-1.5 sm:max-md:text-xs font-medium whitespace-nowrap transition-all duration-150 max-sm:h-10 max-sm:flex-col max-sm:justify-center max-sm:gap-0.5 max-sm:px-1 max-sm:text-[11px] max-[24rem]:px-0.5 max-[24rem]:text-[10px] lg:px-3",
+              "relative inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm sm:max-md:px-1.5 sm:max-md:text-xs font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 max-sm:h-10 max-sm:flex-col max-sm:justify-center max-sm:gap-0.5 max-sm:px-1 max-sm:text-[11px] max-[26rem]:px-0.5 max-[26rem]:text-[10px] xl:px-3",
               isActive ? "bg-surface text-fg shadow-sm" : "text-fg-muted hover:text-fg",
             )}
           >
-            {/* Between phone and desktop the five labels need the icons' room. */}
-            <Icon className="size-4 sm:max-lg:hidden" aria-hidden />
+            {/* Between phone and wide desktop the six labels need the icons' room. */}
+            <Icon className="size-4 sm:max-xl:hidden" aria-hidden />
             <span>{label}</span>
             {to === "/autopilot" && waiting > 0 && (
               <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold text-accent-fg max-sm:absolute max-sm:top-0 max-sm:right-0" aria-label={`${waiting} waiting for you`}>{waiting}</span>
@@ -75,10 +76,10 @@ export function TopBar() {
           <span className="mr-4">Search…</span>
           <Kbd>{isMac ? "⌘" : "Ctrl"} K</Kbd>
         </button>
-        <IconButton label="Search and commands" className="lg:hidden" onClick={() => shell.setPaletteOpen(true)}><Search /></IconButton>
+        <IconButton label="Search and commands" className="max-[26rem]:w-8 lg:hidden" onClick={() => shell.setPaletteOpen(true)}><Search /></IconButton>
         {/* Shortcuts are for keyboards; on a phone the room goes to the title and buttons. */}
         <IconButton label="Keyboard shortcuts" className="max-sm:hidden" onClick={() => shell.setShortcutsOpen(true)}><HelpCircle /></IconButton>
-        <IconButton label="Settings" onClick={() => navigate("/settings")}><Settings /></IconButton>
+        <IconButton label="Settings" className="max-[26rem]:w-8" onClick={() => navigate("/settings")}><Settings /></IconButton>
       </div>
     </header>
   );

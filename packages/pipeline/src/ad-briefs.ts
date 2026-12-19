@@ -302,7 +302,7 @@ export function approveBrief(deps: { briefs: BriefStore; agent: Pick<AgentStore,
   if (!by) throw userError("Enter your name");
   const projects = briefProjects(brief);
   try {
-    for (const meta of projects) deps.saveProject(meta);
+    for (const meta of projects) deps.saveProject({ ...meta, createdBy: by });
     deps.agent.enqueueProjects(`Brief ${brief.number}: ${brief.title}`, projects.map((meta) => ({
       projectId: meta.id, title: meta.title, scriptDe: meta.scriptDe, targetSeconds: Math.round(meta.scriptDe.length / CHARS_PER_SECOND),
       avatarId: meta.avatar.heygenAvatarId, avatarName: meta.avatar.name, rationale: brief.why, usedPatternIds: brief.usedPatternIds,

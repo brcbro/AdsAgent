@@ -82,7 +82,7 @@ async function execute(job: AgentJob) {
         ? { heygenAvatarId: job.avatarId!, name: job.avatarName, ...(job.voiceId ? { voiceId: job.voiceId, voiceName: job.voiceName } : {}) }
         : { heygenAvatarId: "", name: "Local waveform preview" }, avatarVolume: 1, muteAvatar: false,
       music: { ...DEFAULT_MUSIC, volume: 0.15 }, captions: { presetId: "poppins-bold-italic-pop", fontSize: 68, bottomPercent: 30, background: "none" },
-      status: "draft", createdAt: now, updatedAt: now });
+      status: "draft", createdAt: now, updatedAt: now, createdBy: job.createdBy });
     saveMetadata(meta);
   }
   job.hasProject = true;

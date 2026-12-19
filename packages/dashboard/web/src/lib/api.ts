@@ -4,8 +4,9 @@ import type {
   Project, ProjectDraft, RenderStatus, RenderVersion, StudioConfig,
   AutopilotSetup, AutopilotState, BriefContent, HookCheck,
   AdSeriesPoint, AskAnswer, DiagnosisFix, KbBriefing, MetaConnection, MetaConnectionInput, MetaConnectionTest, PatternsResponse, PerformanceOverview, PlatformAd, ProjectPerformance,
-  Suggestion, SuggestionKind, SyncReport, Teardown, TeardownReport,
+  Suggestion, SuggestionKind, SyncReport, Team, Teardown, TeardownReport,
 } from "./types";
+import { nameHeader } from "./name";
 import type { Brand } from "../../../../core/src/overlayModel";
 
 export class ApiError extends Error {
@@ -26,7 +27,7 @@ function upload<T>(path: string, file: File, onProgress: (fraction: number) => v
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", path);
-    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    for (const [k, v] of Object.entries({ "Content-Type": "application/octet-stream", ...nameHeader() })) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
     xhr.onerror = () => reject(new ApiError("Can't reach the dashboard server. Check that `pnpm dashboard` is running.", 0));
     xhr.onabort = () => reject(new ApiError("Upload cancelled", 0));
@@ -43,14 +44,14 @@ function upload<T>(path: string, file: File, onProgress: (fraction: number) => v
 
 async function request<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
+  const headers = { ...nameHeader(), ...(rest.headers as Record<string, string> | undefined), ...(json !== undefined ? { "Content-Type": "application/json" } : {}) };
   let response: Response;
   try {
     response = await fetch(path, {
       cache: "no-store",
       ...rest,
-      ...(json !== undefined
-        ? { method: rest.method ?? "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(json) }
-        : {}),
+      headers,
+      ...(json !== undefined ? { method: rest.method ?? "POST", body: JSON.stringify(json) } : {}),
     });
   } catch {
     throw new ApiError("Can't reach the dashboard server. Check that `pnpm dashboard` is running.", 0);
@@ -68,6 +69,8 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
 const enc = encodeURIComponent;
 
 export const api = {
+  team: () => request<Team>("/api/team"),
+  teamMe: () => request<{ login: string | null }>("/api/team/me"),
   brand: () => request<Brand>("/api/brand"),
   saveBrand: (brand: Partial<Brand>) => request<Brand>("/api/brand", { method: "PUT", json: brand }),
   uploadLogo: (file: File) => request<Brand>("/api/brand/logo", { method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file }),

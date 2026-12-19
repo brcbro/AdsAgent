@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { AlertTriangle, CircleCheck, Download, FileText, Link2, MessageSquareWarning } from "lucide-react";
 import { api, errorMessage, exportUrl, videoUrl } from "@/lib/api";
 import { dateTime } from "@/lib/format";
+import { useReviewerName } from "@/lib/me";
 import { copyText } from "@/lib/hooks";
 import { keys, usePresets } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
@@ -14,13 +15,13 @@ import { changesSinceRender } from "./renderChanges";
 
 /**
  * The last step: approve the finished video and download it, or say what should change. Only an approved video can be
- * downloaded, and an updated video needs a new approval. There are no logins, so the reviewer types their name.
+ * downloaded, and an updated video needs a new approval. The name is the signed-in person's, or the one entered here.
  */
 export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { project, draft, videoVersion } = useStudio();
   const client = useQueryClient();
   const presets = usePresets().data ?? [];
-  const [by, setBy] = useState(() => localStorage.getItem("reviewerName") ?? "");
+  const { by, setBy, fixed, remember } = useReviewerName();
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState<"approved" | "changes_requested" | null>(null);
   const approved = project.approved === true;
@@ -48,7 +49,7 @@ export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   async function submit(state: "approved" | "changes_requested") {
     setBusy(state);
     try {
-      localStorage.setItem("reviewerName", by.trim());
+      remember();
       const { project: next, exported } = await api.review(project.id, { state, by: by.trim(), comment: comment.trim() || undefined });
       client.setQueryData(keys.project(project.id), next);
       await client.invalidateQueries({ queryKey: keys.projects });
@@ -92,7 +93,7 @@ export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         )}
         <div>
           <Label htmlFor="review-by">Your name</Label>
-          <Input id="review-by" value={by} maxLength={80} placeholder="Who is approving this?" onChange={(e) => setBy(e.target.value)} />
+          <Input id="review-by" value={by} readOnly={fixed} maxLength={80} placeholder="Who is approving this?" onChange={(e) => setBy(e.target.value)} />
         </div>
         <div>
           <Label htmlFor="review-comment" hint="Only for asking for changes">What should change?</Label>

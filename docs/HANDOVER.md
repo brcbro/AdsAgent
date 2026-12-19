@@ -66,7 +66,7 @@ Then run **Settings → Refresh avatars**, pick the twin under **My avatars**, a
   - Avatar V with your own audio file. If it fails, choose Avatar 6.
 - **The twin CLI is untested.** It follows HeyGen's docs and has not been run against real footage.
 - **Hook variants render the whole script once per hook.** Rendering the body once and joining it to each hook would save HeyGen credits, but it is not built (it risks an audible seam at the join).
-- **The approval is not a login.** There are no user accounts: the reviewer types their name. The plain preview link (`/api/video/...`) still plays unapproved renders; only Download/Export is gated.
+- **The approval is not a login.** There are no user accounts: the name comes from the login in front of a hosted dashboard, or from what the person entered in the browser. The plain preview link (`/api/video/...`) still plays unapproved renders; only Download/Export is gated.
 - **Only `video/approved/` is safe to send to Meta.** Every render, approved or not, also lands in `video/final/` and `video/<session>/`. Two projects with the same concept name get separate files (the second gets its project ID appended), and "Request changes" takes a project's file back out of `video/approved/`.
 - **The presenter crop cuts from the centre.** At 1.3× on 9:16 it trims headroom as well as the sides; check the framing on a real render before setting a default.
 - **Image finishing needs the ffmpeg renderer.** It applies only there, which is what the dashboard uses.

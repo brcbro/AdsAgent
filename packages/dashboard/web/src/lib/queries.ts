@@ -20,6 +20,7 @@ export const queryClient = new QueryClient({
 
 export const keys = {
   projects: ["projects"] as const,
+  team: ["team"] as const,
   project: (id: string) => ["project", id] as const,
   renderStatus: ["render-status"] as const,
   presets: ["presets"] as const,
@@ -60,6 +61,9 @@ export function useProjects() {
   const rendering = useRenderStatus().data?.rendering;
   return useQuery({ queryKey: keys.projects, queryFn: api.projects, refetchInterval: rendering ? 4_000 : 20_000 });
 }
+
+/** Everyone's names and recent activity. */
+export const useTeam = () => useQuery({ queryKey: keys.team, queryFn: api.team, refetchInterval: 20_000 });
 
 export function useProject(id: string | undefined) {
   return useQuery({

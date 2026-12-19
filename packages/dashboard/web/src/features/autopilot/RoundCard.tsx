@@ -5,6 +5,7 @@ import { ChevronDown, CircleCheck, Download, PencilLine, RotateCcw, Trophy } fro
 import { toast } from "sonner";
 import { api, errorMessage, exportUrl, videoUrl } from "@/lib/api";
 import { cn, dateTime } from "@/lib/format";
+import { useReviewerName } from "@/lib/me";
 import { keys } from "@/lib/queries";
 import type { AutopilotBrief, BriefVideo, BriefVideoState } from "@/lib/types";
 import { Button, buttonClass } from "@/components/ui/button";
@@ -115,13 +116,13 @@ export function RoundCard({ brief, defaultOpen, onChanged }: { brief: AutopilotB
 /** The second check: the finished video, before it can be downloaded for Meta. */
 function CheckDialog({ video, title, onClose, onChanged }: { video: BriefVideo; title: string; onClose: () => void; onChanged: () => Promise<unknown> }) {
   const client = useQueryClient();
-  const [by, setBy] = useState(() => localStorage.getItem("reviewerName") ?? "");
+  const { by, setBy, fixed, remember } = useReviewerName();
   const [busy, setBusy] = useState(false);
 
   async function approve() {
     setBusy(true);
     try {
-      localStorage.setItem("reviewerName", by.trim());
+      remember();
       await api.review(video.projectId, { state: "approved", by: by.trim() });
       await Promise.all([onChanged(), client.invalidateQueries({ queryKey: keys.projects }), client.invalidateQueries({ queryKey: keys.project(video.projectId) })]);
       toast.success("Approved. It can go to Meta now.");
@@ -139,7 +140,7 @@ function CheckDialog({ video, title, onClose, onChanged }: { video: BriefVideo; 
       <div className="space-y-4">
         <video src={videoUrl(video.projectId)} controls playsInline preload="metadata" aria-label="Finished video" className="mx-auto max-h-96 rounded-lg bg-black" />
         {video.error && <p className="text-sm text-danger">{video.error}</p>}
-        <div><Label htmlFor="check-by">Your name</Label><Input id="check-by" value={by} maxLength={80} placeholder="Who is approving this?" onChange={(e) => setBy(e.target.value)} /></div>
+        <div><Label htmlFor="check-by">Your name</Label><Input id="check-by" value={by} readOnly={fixed} maxLength={80} placeholder="Who is approving this?" onChange={(e) => setBy(e.target.value)} /></div>
       </div>
     </Dialog>
   );

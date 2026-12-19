@@ -7,6 +7,7 @@ import {
 import { AgentStore } from "../../../pipeline/src/agent-store.js";
 import { avatarAllowed, cachedAvatars } from "../../../pipeline/src/avatar-catalog.js";
 import { llmConfigured } from "../teardown-deps.js";
+import { loginName } from "../team.js";
 import type { registerPerformanceRoutes } from "./performance.js";
 
 const MEASURE_EVERY_MS = 60_000;
@@ -128,7 +129,7 @@ export function registerAutopilotRoutes(app: express.Express, performance: Retur
 
   app.post("/api/autopilot/briefs/:id/approve", (req, res) => {
     if (writing?.what === "rewrite") { res.status(409).json({ error: "This brief is being rewritten" }); return; }
-    const body = { content: req.body?.content as unknown, by: String(req.body?.by ?? ""), presenterId: String(req.body?.presenterId ?? "") };
+    const body = { content: req.body?.content as unknown, by: loginName(req) ?? String(req.body?.by ?? ""), presenterId: String(req.body?.presenterId ?? "") };
     const avatar = cachedAvatars().find((a) => a.avatar_id === body.presenterId);
     if (!avatar) { res.status(400).json({ error: "Choose a presenter first" }); return; }
     if (!avatarAllowed(avatar.avatar_id, avatar.ownership)) { res.status(400).json({ error: "This presenter is not on the approved shortlist" }); return; }

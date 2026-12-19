@@ -136,6 +136,9 @@ export interface Project {
   error?: string;
   createdAt: string;
   updatedAt: string;
+  /** Who made it, by name; unset for work from before names were recorded. */
+  createdBy?: string;
+  lastEdit?: { by: string; at: string };
   outputFile?: string;
   hasSourceClip?: boolean;
   /** A finished video brought in from outside; nothing is generated for it. */
@@ -329,8 +332,15 @@ export interface AgentMessage { role: "user" | "assistant"; text: string; at: st
 export interface AgentSession { id: string; title: string; createdAt: string; messages: AgentMessage[]; titleLocked?: boolean; archivedAt?: string }
 /** Chat list entry: no message bodies, just what the sidebar shows. */
 export interface AgentSessionSummary {
-  id: string; title: string; createdAt: string; updatedAt: string; messageCount: number; lastMessage?: AgentMessage; titleLocked?: boolean; archivedAt?: string;
+  id: string; title: string; createdAt: string; updatedAt: string; messageCount: number; lastMessage?: AgentMessage; titleLocked?: boolean; archivedAt?: string; createdBy?: string;
 }
+/** The Team page (pipeline/src/team.ts). */
+export interface TeamPerson { name: string; videos: number; approvals: number; chats: number; lastActiveAt: string }
+export interface TeamActivity {
+  id: string; kind: "created" | "edited" | "approved" | "changes_requested" | "brief_approved" | "chat"; person: string; at: string; title: string;
+  projectId?: string; sessionId?: string; comment?: string;
+}
+export interface Team { people: TeamPerson[]; activity: TeamActivity[]; unattributed: number }
 export interface ComplianceFinding { severity: "block" | "warn"; rule: string; match: string; message: string }
 /** Result of /api/agent/script-check: claim findings plus the duration estimate the planner itself uses. */
 export interface ScriptCheck { findings: ComplianceFinding[]; chars: number; minChars: number; maxChars: number; seconds: number; charsPerSecond: number }

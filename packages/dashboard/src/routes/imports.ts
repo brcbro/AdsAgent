@@ -11,6 +11,7 @@ import { probeMediaDurationMs } from "../../../pipeline/src/media-exec.js";
 import type { DashboardContext } from "../context.js";
 import { restoreCanceledRender, startProduce } from "../render-state.js";
 import { asyncHandler } from "../http.js";
+import { personOf } from "../team.js";
 import { PROJECT_ID, withSourceClip } from "./projects.js";
 
 const MAX_BYTES = 2 * 1024 * 1024 * 1024;
@@ -35,6 +36,14 @@ function receive(req: express.Request, file: string): Promise<void> {
 /** Where an ad's video can be fetched; null when the ad has none. */
 export type MetaVideoLookup = (adId: string) => Promise<{ name: string; url: string | null }>;
 
+/** Records who brought the video in. */
+function withMaker(meta: ProjectMetadata, createdBy: string | undefined): ProjectMetadata {
+  if (!createdBy) return meta;
+  const named = { ...meta, createdBy };
+  saveMetadata(named);
+  return named;
+}
+
 /** Finished videos as projects: from a file, or from a Meta ad. */
 export function registerImportRoutes(app: express.Express, metaVideo: MetaVideoLookup, ctx: Pick<DashboardContext, "isRendering">): void {
   app.put("/api/import/upload", asyncHandler(async (req, res) => {
@@ -43,7 +52,8 @@ export function registerImportRoutes(app: express.Express, metaVideo: MetaVideoL
     const file = tempFile();
     try {
       await receive(req, file);
-      res.json(withSourceClip(await importVideo(file, title, { from: "file", name: String(req.query.name ?? "").slice(0, 200) })));
+      const meta = await importVideo(file, title, { from: "file", name: String(req.query.name ?? "").slice(0, 200) });
+      res.json(withSourceClip(withMaker(meta, personOf(req))));
     } finally { dropTemp(file); }
   }));
 
@@ -62,7 +72,7 @@ export function registerImportRoutes(app: express.Express, metaVideo: MetaVideoL
         const file = tempFile();
         try {
           await downloadMetaVideo(url, file);
-          return (await importVideo(file, name, { from: "meta", adId, name })).id;
+          return withMaker(await importVideo(file, name, { from: "meta", adId, name }), personOf(req)).id;
         } finally { dropTemp(file); }
       })().finally(() => running.delete(adId));
       running.set(adId, job);
@@ -165,11 +175,12 @@ export function registerImportRoutes(app: express.Express, metaVideo: MetaVideoL
         { source: "self", inMs: Math.round(bodyFromMs), outMs: parentMs, label: "Body", sourceMs: parentMs },
       ];
       const {
-        status: _s, error: _e, outputFile: _o, renderedAt: _r, renderedWith: _w, approval: _a, edit: _c, captionText: _t, sequence: _q, ...kept
+        status: _s, error: _e, outputFile: _o, renderedAt: _r, renderedWith: _w, approval: _a, edit: _c, captionText: _t, sequence: _q,
+        createdBy: _m, lastEdit: _l, ...kept
       } = parent;
       const now = new Date().toISOString();
       const meta = ProjectMetadata.parse({
-        ...kept, id, sequence, status: "draft", createdAt: now, updatedAt: now,
+        ...kept, id, sequence, status: "draft", createdAt: now, updatedAt: now, createdBy: personOf(req),
         title: String(body.title ?? "").trim().slice(0, 120) || `${parent.title} · New hook ${n - 1}`,
         // Opening the Meta ad again goes to the ad itself, not to this version.
         imported: { ...parent.imported, adId: undefined },

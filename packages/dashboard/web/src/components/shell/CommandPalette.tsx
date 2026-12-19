@@ -1,7 +1,7 @@
 import { Command } from "cmdk";
 import { Dialog } from "radix-ui";
 import { useNavigate } from "react-router";
-import { BarChart3, Bot, Clapperboard, Film, Keyboard, Moon, Music, Plus, Repeat, Settings, Sun, UserRound, Video } from "lucide-react";
+import { BarChart3, Bot, Clapperboard, Film, Keyboard, Moon, Music, Plus, Repeat, Settings, Sun, UserRound, Users, Video } from "lucide-react";
 import type { ReactNode } from "react";
 import { PROJECT_STATUS, relativeTime } from "@/lib/format";
 import { usePref } from "@/lib/prefs";
@@ -53,6 +53,7 @@ export function CommandPalette() {
                 <Item icon={<Music />} onSelect={run(() => navigate("/library/music"))}>Music library</Item>
                 <Item icon={<UserRound />} onSelect={run(() => navigate("/library/avatars"))}>Avatar library</Item>
                 <Item icon={<BarChart3 />} onSelect={run(() => navigate("/performance"))} shortcut="Alt 4">Performance</Item>
+                <Item icon={<Users />} onSelect={run(() => navigate("/team"))} shortcut="Alt 7">Team</Item>
                 <Item icon={<Settings />} onSelect={run(() => navigate("/settings"))} shortcut="Alt 5">Settings</Item>
               </Group>
               {projects.length > 0 && (

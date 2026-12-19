@@ -60,7 +60,7 @@ The UI is a React + Vite + Tailwind app in `packages/dashboard/web/`, built into
 `pnpm dashboard` running and start `pnpm dashboard:dev` (http://localhost:5173, proxies the API).
 
 Pages: **Autopilot** (brief → your approval → videos → Meta results → next brief), **Videos** (every video as a card; click one to edit it), **AI Agent** (chat, script review, job queue),
-**Library** (B-roll, music, avatars), **Performance** and **Settings** (service status, defaults, spending safeguards).
+**Library** (B-roll, music, avatars), **Performance**, **Team** (everyone's videos and recent activity) and **Settings** (service status, defaults, spending safeguards).
 The editor has the tools on the left in working order (Script, Presenter, B-roll, Captions, Text & logo, Music, More), the
 video with its timeline in the middle, and one highlighted button at the top right for the next step: **Create video**,
 **Update video** after edits, **Record again** when the words or the presenter changed, or **Review & download**.
@@ -87,6 +87,17 @@ model in `HEYGEN_VOICE_MODEL` (default `eleven_v4`). Captions are timed from Hey
 subtitle file. Under **Script → Hook → Change hook**, set where the hook ends (said on screen by the presenter); the rest plays over B-roll.
 **Create video** uses HeyGen credits; **Update video** re-renders B-roll,
 captions and music from the saved clip without new credits.
+
+### Team
+
+Everyone who opens the same dashboard works on the same videos. **Team** shows who made what: pick a person to see their
+videos and their recent activity. Each video card says who made it, and **Videos** can be narrowed to one maker.
+
+Where the name comes from: with a login in front of the dashboard, from the header the login adds
+(`Cf-Access-Authenticated-User-Email` by default, another one with `TEAM_USER_HEADER` in `.env`; `anna.schmidt@…` is shown as
+Anna Schmidt). Without a login, each person enters a name once per browser. The name is a label, not a permission:
+everyone can open and change everything. Videos from before names were recorded show no maker. Dashboards running on
+separate computers do not see each other's work. Code: `packages/pipeline/src/team.ts`, `packages/dashboard/src/team.ts`.
 
 ### Library storage
 

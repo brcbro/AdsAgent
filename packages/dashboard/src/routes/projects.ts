@@ -11,13 +11,14 @@ import {
   approvedExportName, config, importedWords, listProjects, listRenderVersions, loadMetadata, publishApproved, publishToVideoFolder, renderVersionFile,
   saveMetadata, withdrawApproved,
 } from "@ai-ads/pipeline";
+import { editedBy, loginName, personOf } from "../team.js";
 
 const DEFAULT_SCRIPT =
   "Trading ohne System ist wie Fahren ohne Lenkrad — irgendwann crasht es. In unserem Training lernst du Schritt für Schritt, wie echte Profis denken und handeln. Klare Regeln, Risikomanagement, diszipliniertes Handeln. Kein Hype — nur Methodik, die funktioniert. Melde dich an und starte heute mit Struktur statt Bauchgefühl.";
 
 export const PROJECT_ID = /^[A-Za-z0-9_-]+$/;
 /** Fields the pipeline owns; editor saves never overwrite them. */
-export const SERVER_FIELDS = ["status", "error", "outputFile", "createdAt", "approval", "renderedAt", "renderedWith", "imported"] as const;
+export const SERVER_FIELDS = ["status", "error", "outputFile", "createdAt", "approval", "renderedAt", "renderedWith", "imported", "createdBy", "lastEdit"] as const;
 
 /**
  * A client edit laid over the saved project: the URL decides the id and pipeline-owned fields keep
@@ -170,6 +171,7 @@ export function registerProjectRoutes(app: express.Express, opts: { onApproved?:
       status: "draft",
       createdAt: now,
       updatedAt: now,
+      createdBy: personOf(req),
     });
     if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
     saveMetadata(result.data);
@@ -190,7 +192,7 @@ export function registerProjectRoutes(app: express.Express, opts: { onApproved?:
     // Editing a video-only project saves it as a real project.
     const existing = projectOrVideo(id);
     if (!existing) return res.status(404).json({ error: "Project not found" });
-    const merged = mergeClientMetadata(existing, req.body, id);
+    const merged = { ...mergeClientMetadata(existing, req.body, id), ...editedBy(req) };
     const result = ProjectMetadata.safeParse(merged);
     if (!result.success) return res.status(400).json({ error: "Invalid project settings", details: result.error.issues });
     saveMetadata(result.data);
@@ -272,7 +274,7 @@ export function registerProjectRoutes(app: express.Express, opts: { onApproved?:
     const restored = ProjectMetadata.safeParse({
       // A restored render is a different video from the one approved: it needs its own approval.
       ...meta, ...presentation, edit: version.settings.edit, captionText: version.settings.captionText, overlays: version.settings.overlays, status: "done", error: undefined, outputFile: target, updatedAt: new Date().toISOString(),
-      renderedAt: new Date().toISOString(), renderedWith: version.settings,
+      renderedAt: new Date().toISOString(), renderedWith: version.settings, ...editedBy(req),
     });
     if (!restored.success) return res.status(400).json({ error: "This version's settings are no longer valid" });
     saveMetadata(restored.data);
@@ -280,8 +282,8 @@ export function registerProjectRoutes(app: express.Express, opts: { onApproved?:
   });
 
   /**
-   * Release check: approve the current render, or ask for changes, with a name and a comment. There are no logins,
-   * so the name is what the reviewer types. Approving copies the video to video/approved/ under its export name.
+   * Release check: approve the current render, or ask for changes, with a name and a comment. The name is
+   * the signed-in person's; without a login it is what the reviewer types. Approving copies the video to video/approved/ under its export name.
    */
   app.post("/api/projects/:id/approval", (req, res) => {
     const meta = projectOrVideo(req.params.id);
@@ -292,7 +294,7 @@ export function registerProjectRoutes(app: express.Express, opts: { onApproved?:
     meta.renderedAt ??= fs.statSync(file).mtime.toISOString();
     const body = (req.body ?? {}) as { state?: unknown; by?: unknown; comment?: unknown };
     if (body.state !== "approved" && body.state !== "changes_requested") return res.status(400).json({ error: "state must be approved or changes_requested" });
-    const by = typeof body.by === "string" ? body.by.trim().slice(0, 80) : "";
+    const by = loginName(req) ?? (typeof body.by === "string" ? body.by.trim().slice(0, 80) : "");
     if (!by) return res.status(400).json({ error: "Enter the reviewer's name" });
     const comment = typeof body.comment === "string" ? body.comment.trim().slice(0, 2000) : "";
     if (body.state === "changes_requested" && !comment) return res.status(400).json({ error: "Say what should change" });

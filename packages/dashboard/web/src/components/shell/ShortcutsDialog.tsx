@@ -11,7 +11,7 @@ export const SHORTCUTS: Array<{ group: string; items: Array<{ keys: string[]; la
       { keys: [mod, "K"], label: "Search and commands" },
       { keys: ["N"], label: "New video" },
       { keys: ["?"], label: "Show keyboard shortcuts" },
-      { keys: ["Alt", "1–6"], label: "Videos · AI Agent · Library · Performance · Settings · Autopilot" },
+      { keys: ["Alt", "1–7"], label: "Videos · AI Agent · Library · Performance · Settings · Autopilot · Team" },
     ],
   },
   {

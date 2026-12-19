@@ -83,7 +83,8 @@ export function fixtures() {
     setup: null, auto: true, llmConfigured: true, writing: null, writeError: null,
     knows: { ads: 10, analysed: 0, briefs: 0, accounts: 1 }, briefs: [],
   };
-  return { projects, versions, agent, broll, music, ingest, metaConnections, autopilot };
+  const team: { login: string | null; people: Array<Record<string, unknown>>; activity: Array<Record<string, unknown>>; unattributed: number } = { login: null, people: [], activity: [], unattributed: 2 };
+  return { team, projects, versions, agent, broll, music, ingest, metaConnections, autopilot };
 }
 
 /** A brief waiting for approval, as the server sends it. */
@@ -103,7 +104,8 @@ function checksFor(b: Record<string, unknown>) {
   return (b.hooks as unknown[]).map(() => ({ findings: bad ? [{ severity: "block", rule: "guarantee", match: bad[0], message: "Guarantees are not allowed for financial products." }] : [], chars: 300, seconds: 24 }));
 }
 
-export interface ApiCall { method: string; path: string; body: unknown }
+/** `user`: the name sent along, still encoded. */
+export interface ApiCall { method: string; path: string; body: unknown; user?: string }
 
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="400" height="100" fill="#4F46E5"/></svg>';
 
@@ -124,11 +126,13 @@ export async function mockApi(page: Page) {
     const method = request.method();
     let body: unknown = undefined;
     try { body = request.postDataJSON(); } catch { body = request.postData(); }
-    calls.push({ method, path, body });
+    calls.push({ method, path, body, user: request.headers()["x-team-user"] });
     const json = (value: unknown, status = 200) => route.fulfill({ status, json: value });
     const project = (id: string) => data.projects.find((p) => p.id === id);
     let m: RegExpMatchArray | null;
 
+    if (method === "GET" && path === "/api/team/me") return json({ login: data.team.login });
+    if (method === "GET" && path === "/api/team") return json({ people: data.team.people, activity: data.team.activity, unattributed: data.team.unattributed });
     if (method === "GET" && path === "/api/autopilot") return json(data.autopilot);
     if (method === "PUT" && path === "/api/autopilot/setup") { data.autopilot.setup = body; return json({ ok: true }); }
     if (method === "PUT" && path === "/api/autopilot/auto") { data.autopilot.auto = (body as { on: boolean }).on; return json({ ok: true }); }

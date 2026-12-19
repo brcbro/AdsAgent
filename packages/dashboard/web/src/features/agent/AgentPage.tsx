@@ -316,6 +316,7 @@ function ConversationRow({ session: s, jobs, active, sessions }: {
               {review && <Badge tone="warning">Review</Badge>}
             </div>
             <div className="mt-0.5 flex gap-1.5 text-xs text-fg-muted">
+              {s.createdBy && <span className="max-w-24 shrink-0 truncate" title={`Started by ${s.createdBy}`}>{s.createdBy} ·</span>}
               <span className="min-w-0 flex-1 truncate">{last ? last.text : "No messages yet"}</span>
               <span className="shrink-0" title={dateTime(last?.at ?? s.createdAt)}>{relativeTime(last?.at ?? s.createdAt)}</span>
             </div>

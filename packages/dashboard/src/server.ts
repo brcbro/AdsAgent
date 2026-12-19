@@ -20,6 +20,7 @@ import { registerOverlayRoutes } from "./routes/overlays.js";
 import { registerPerformanceRoutes } from "./routes/performance.js";
 import { registerProductionRoutes } from "./routes/production.js";
 import { registerProjectRoutes } from "./routes/projects.js";
+import { registerTeamRoutes } from "./team.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.DASHBOARD_PORT ?? 3847);
@@ -56,6 +57,7 @@ registerOverlayRoutes(app);
 const performance = registerPerformanceRoutes(app);
 registerImportRoutes(app, performance.metaVideo, ctx);
 const autopilot = registerAutopilotRoutes(app, performance, { startWorker: () => agentDashboard.start() });
+const team = registerTeamRoutes(app);
 
 app.use("/api", (_req, res) => { res.status(404).json({ error: "Unknown API route" }); });
 
@@ -93,8 +95,8 @@ const server = app.listen(PORT, DASHBOARD_HOST, () => {
   console.log(`  Output folder: video/${VIDEO_SESSION}/\n`);
 });
 
-process.on("SIGINT", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); autopilot.close(); performance.close(); server.close(); process.exit(0); });
-process.on("SIGTERM", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); autopilot.close(); performance.close(); server.close(); process.exit(0); });
+process.on("SIGINT", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); autopilot.close(); team.close(); performance.close(); server.close(); process.exit(0); });
+process.on("SIGTERM", () => { librarySync.close(); brollIngest.close(); agentDashboard.close(); autopilot.close(); team.close(); performance.close(); server.close(); process.exit(0); });
 
 server.on("error", async (err: NodeJS.ErrnoException) => {
   if (err.code === "EADDRINUSE") {
