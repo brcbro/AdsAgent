@@ -80,3 +80,20 @@ test("undo also covers other settings, and leaves text fields to the browser", a
   await page.getByRole("button", { name: "Undo (Ctrl+Z)" }).click();
   await expect(page.getByRole("button", { name: "Format: 9:16" })).toBeVisible();
 });
+
+test("the edit section keeps its size from shot to shot", async ({ page }) => {
+  const { cut } = await open(page);
+  for (const width of [1440, 1280, 1024, 700, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const sizes = new Set<string>();
+    for (const n of [1, 2, 3]) {
+      await cut(n).click();
+      await expect(cut(n)).toHaveAttribute("aria-current", "true");
+      const timeline = (await page.getByRole("region", { name: "Timeline" }).boundingBox())!;
+      const tools = (await page.getByTestId("shot-tools").boundingBox())!;
+      const split = (await page.getByRole("button", { name: "Split here" }).boundingBox())!;
+      sizes.add([timeline.height, tools.height, split.x].map(Math.round).join("/"));
+    }
+    expect([...sizes], `at ${width}px`).toHaveLength(1);
+  }
+});

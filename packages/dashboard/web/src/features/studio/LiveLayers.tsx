@@ -1,18 +1,26 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrollClip, Cut } from "@/lib/types";
 import { cn } from "@/lib/format";
 import { clampClipIn, cutAt } from "./cuts";
 
 /*
  * Live playback of the edited cuts over the presenter clip. The presenter video is the clock (it carries the
- * voice); B-roll and music follow it. The current and the next shot are mounted, so the next one is loaded and
- * waiting on its first frame when its cut comes.
+ * voice); B-roll and music follow it. The next two shots are mounted early, so they are loaded and waiting on their
+ * first frame. Should one still not be ready when its cut comes, the shot before it stays on screen instead of black.
  */
 export function BrollLayer({ cuts, clips, timeMs, playing, rate }: {
   cuts: Cut[]; clips: Map<string, BrollClip>; timeMs: number; playing: boolean; rate: number;
 }) {
   const now = cutAt(cuts, timeMs);
-  return [now, now + 1].map((i) => {
+  const keyOf = (i: number) => `${i}:${cuts[i]?.clip}`;
+  const [ready, setReady] = useState<ReadonlySet<string>>(new Set());
+  const onReady = useCallback((key: string, on: boolean) => setReady((all) => {
+    if (all.has(key) === on) return all;
+    const next = new Set(all);
+    if (on) next.add(key); else next.delete(key);
+    return next;
+  }), []);
+  return [now - 1, now, now + 1, now + 2].map((i) => {
     const cut = cuts[i];
     const src = cut?.kind === "broll" ? clips.get(cut.clip ?? "")?.clipUrl : undefined;
     if (!cut || cut.kind !== "broll") return null;
@@ -23,15 +31,22 @@ export function BrollLayer({ cuts, clips, timeMs, playing, rate }: {
         </div>
       ) : null;
     }
-    return <ClipShot key={`${i}:${cut.clip}`} src={src} cut={cut} timeMs={timeMs} active={i === now} playing={playing} rate={rate} />;
+    const waiting = cuts[now].kind === "broll" && !!clips.get(cuts[now].clip ?? "")?.clipUrl && !ready.has(keyOf(now));
+    return <ClipShot key={keyOf(i)} id={keyOf(i)} src={src} cut={cut} timeMs={timeMs} role={i < now ? "past" : i === now ? "now" : "next"}
+      visible={i === now ? !waiting : i < now && waiting} playing={playing} rate={rate} onReady={onReady} />;
   });
 }
 
-function ClipShot({ src, cut, timeMs, active, playing, rate }: { src: string; cut: Cut; timeMs: number; active: boolean; playing: boolean; rate: number }) {
+function ClipShot({ id, src, cut, timeMs, role, visible, playing, rate, onReady }: {
+  id: string; src: string; cut: Cut; timeMs: number; role: "past" | "now" | "next"; visible: boolean; playing: boolean; rate: number; onReady: (id: string, on: boolean) => void;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
   const sync = () => {
     const el = ref.current;
     if (!el || !el.duration) return;
+    // A shot that is over keeps its last frame, in case the next one needs a moment.
+    if (role === "past") { if (!el.paused) el.pause(); return; }
+    const active = role === "now";
     const start = clampClipIn(cut.clipInMs ?? 0, el.duration * 1000, cut.endMs - cut.startMs);
     // A clip shorter than its cut holds its last frame.
     const target = Math.min((start + (active ? Math.max(0, timeMs - cut.startMs) : 0)) / 1000, Math.max(0, el.duration - 0.04));
@@ -40,12 +55,15 @@ function ClipShot({ src, cut, timeMs, active, playing, rate }: { src: string; cu
     if (el.playbackRate !== rate) el.playbackRate = rate;
     if (run && el.paused) void el.play().catch(() => {}); // Blocked or superseded: the next sync tries again.
     if (!run && !el.paused) el.pause();
+    // Ready once a picture at the right place is there; small corrections later never hide it again.
+    if (el.readyState >= 2 && !el.seeking) onReady(id, true);
   };
   useEffect(sync);
+  useEffect(() => () => onReady(id, false), [id, onReady]);
   return (
-    <video ref={ref} src={src} muted playsInline preload="auto" onLoadedMetadata={sync} onSeeked={sync} aria-hidden
-      data-testid={active ? "live-broll" : undefined}
-      className={cn("pointer-events-none absolute inset-0 size-full rounded-lg bg-black object-cover", !active && "opacity-0")} />
+    <video ref={ref} src={src} muted playsInline preload="auto" onLoadedMetadata={sync} onLoadedData={sync} onSeeked={sync} aria-hidden
+      data-testid={visible ? "live-broll" : undefined}
+      className={cn("pointer-events-none absolute inset-0 size-full rounded-lg object-cover", !visible && "opacity-0")} />
   );
 }
 

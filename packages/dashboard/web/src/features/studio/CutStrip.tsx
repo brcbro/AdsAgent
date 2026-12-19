@@ -12,18 +12,31 @@ import {
 
 const sec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-/** Length of a clip in ms, read from the file itself. */
-function useClipLength(src: string | null | undefined): number | undefined {
-  const [length, setLength] = useState<{ src: string; ms: number }>();
+/** Lengths of clips in ms, read once from the files and kept, so a shot's tools are complete the moment it starts. */
+const clipLengths = new Map<string, number>();
+
+function useClipLengths(sources: string[]): Map<string, number> {
+  const [, loaded] = useState(0);
+  const wanted = sources.join("\n");
   useEffect(() => {
-    if (!src) return;
-    const el = document.createElement("video");
-    el.preload = "metadata";
-    el.onloadedmetadata = () => { if (Number.isFinite(el.duration)) setLength({ src, ms: el.duration * 1000 }); };
-    el.src = src;
-    return () => { el.onloadedmetadata = null; el.removeAttribute("src"); el.load(); };
-  }, [src]);
-  return length && length.src === src ? length.ms : undefined;
+    let live = true;
+    const queue = wanted.split("\n").filter((src) => src && !clipLengths.has(src));
+    // Two at a time: enough to stay ahead of playback without crowding out the clips being shown.
+    const next = () => {
+      const src = live ? queue.shift() : undefined;
+      if (!src) return;
+      const el = document.createElement("video");
+      const done = () => { el.onloadedmetadata = null; el.onerror = null; el.removeAttribute("src"); el.load(); if (live) loaded((n) => n + 1); next(); };
+      el.preload = "metadata";
+      el.onloadedmetadata = () => { if (Number.isFinite(el.duration)) clipLengths.set(src, el.duration * 1000); done(); };
+      el.onerror = done;
+      el.src = src;
+    };
+    next();
+    next();
+    return () => { live = false; };
+  }, [wanted]);
+  return clipLengths;
 }
 
 /**
@@ -45,7 +58,8 @@ export function CutStrip({ cuts, durationMs, clips, timeMs, edited, canShowPrese
   const selected = cutAt(cuts, timeMs);
   const cut = cuts[selected];
   const clip = cut.kind === "broll" ? clips.get(cut.clip ?? "") : undefined;
-  const clipMs = useClipLength(clip?.clipUrl);
+  const urlOf = (c: Cut) => (c.kind === "broll" ? clips.get(c.clip ?? "")?.clipUrl : undefined) ?? "";
+  const clipMs = useClipLengths([...new Set(cuts.map(urlOf))]).get(clip?.clipUrl ?? "");
   const len = lengthOf(cut);
   // Two shots of the source next to each other are one continuous piece: swapping them changes nothing.
   const sameSource = (i: number, j: number) => cuts[i]?.kind === "talking_head" && cuts[j]?.kind === "talking_head";
@@ -120,34 +134,43 @@ export function CutStrip({ cuts, durationMs, clips, timeMs, edited, canShowPrese
         <div className="pointer-events-none absolute -inset-y-1 z-[3] w-0.5 -translate-x-1/2 rounded bg-danger" style={{ left: pct(Math.min(timeMs, durationMs)) }} aria-hidden />
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-        <span className="mr-1 min-w-0 max-w-60 truncate text-white/80" data-testid="selected-cut" title={name(cut)}>
-          <strong className="font-semibold text-white">Shot {selected + 1} of {cuts.length}</strong> · {name(cut)}
-        </span>
-        <Button size="sm" variant="on-dark" disabled={disabled} onClick={() => setPicking(selected)}><Film /> {cut.kind === "broll" ? "Change clip" : "Use B-roll"}</Button>
-        {cut.kind === "broll" && canShowPresenter && (
-          <Button size="sm" variant="on-dark" disabled={disabled} onClick={() => edit(setPresenter(cuts, selected))}><UserRound /> Show {sourceName.toLowerCase()}</Button>
-        )}
-        <Button size="sm" variant="on-dark" disabled={disabled || !canSplit(cuts, timeMs)} onClick={() => edit(splitAt(cuts, timeMs))}><Scissors /> Split here</Button>
-        <Button size="sm" variant="on-dark" disabled={disabled || selected >= cuts.length - 1 || sameSource(selected, selected + 1)}
-          onClick={() => { edit(swapContent(cuts, selected, selected + 1)); onSeek(cuts[selected + 1].startMs); }}><ArrowLeftRight /> Swap with next</Button>
-        <Button size="sm" variant="on-dark" disabled={disabled || cuts.length < 2} onClick={() => edit(removeCut(cuts, selected))}><Trash2 /> {sameSource(selected, selected ? selected - 1 : 1) ? (selected ? "Join with previous" : "Join with next") : "Remove"}</Button>
-        {edited && <Button size="sm" variant="on-dark" className="ml-auto" disabled={disabled} onClick={onReset}><RotateCcw /> Reset to automatic</Button>}
+      {/* Every tool keeps its place and size for every shot: the edit section must not move while the video plays. */}
+      <div className="mt-2 text-xs" data-testid="shot-tools">
+        <div className="flex h-5 items-center gap-2">
+          <p className="min-w-0 flex-1 truncate text-white/80" data-testid="selected-cut" title={name(cut)}>
+            <strong className="font-semibold text-white">Shot {selected + 1} of {cuts.length}</strong> · {name(cut)}
+          </p>
+          <button type="button" disabled={disabled || !edited} onClick={onReset}
+            className={cn("inline-flex shrink-0 items-center gap-1 font-medium text-white/80 hover:text-white", !edited && "invisible")}><RotateCcw className="size-3.5" aria-hidden /> Reset to automatic</button>
+        </div>
+        <div className="mt-1 -ml-2 flex flex-wrap items-center gap-x-1">
+          <Button size="sm" variant="on-dark" className="min-w-32 justify-start" disabled={disabled} onClick={() => setPicking(selected)}><Film /> {cut.kind === "broll" ? "Change clip" : "Use B-roll"}</Button>
+          {canShowPresenter && (
+            <Button size="sm" variant="on-dark" disabled={disabled || cut.kind !== "broll"} onClick={() => edit(setPresenter(cuts, selected))}><UserRound /> Show {sourceName.toLowerCase()}</Button>
+          )}
+          <Button size="sm" variant="on-dark" disabled={disabled || !canSplit(cuts, timeMs)} onClick={() => edit(splitAt(cuts, timeMs))}><Scissors /> Split here</Button>
+          <Button size="sm" variant="on-dark" disabled={disabled || selected >= cuts.length - 1 || sameSource(selected, selected + 1)}
+            onClick={() => { edit(swapContent(cuts, selected, selected + 1)); onSeek(cuts[selected + 1].startMs); }}><ArrowLeftRight /> Swap with next</Button>
+          <Button size="sm" variant="on-dark" disabled={disabled || cuts.length < 2} onClick={() => edit(removeCut(cuts, selected))}
+            title={sameSource(selected, selected ? selected - 1 : 1) ? "Joins this shot with the one next to it" : "The shot next to it fills the time"}><Trash2 /> Remove</Button>
+        </div>
+        <div className="mt-1 flex h-6 items-center gap-2 text-white/80">
+          {cut.kind !== "broll" ? <span className="text-white/50">{sourceName} on screen</span>
+            : clipMs === undefined ? <span className="text-white/50">Clip starts at …</span>
+            : clipMs - len > 50 ? (
+              <label className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="shrink-0">Clip starts at</span>
+                <input type="range" className="range on-dark min-w-0 flex-1" min={0} max={Math.floor(clipMs - len)} step={33} disabled={disabled}
+                  value={clampClipIn(cut.clipInMs ?? 0, clipMs, len)}
+                  style={{ ["--fill" as string]: `${(clampClipIn(cut.clipInMs ?? 0, clipMs, len) / (clipMs - len)) * 100}%` }}
+                  // Show the shot's first frame while choosing where it starts.
+                  onChange={(e) => { onChange(setClipIn(cuts, selected, Number(e.target.value)), `in:${selected}`); onSeek(cut.startMs); }} />
+                <span className="tabular w-20 shrink-0 text-right">{sec(clampClipIn(cut.clipInMs ?? 0, clipMs, len))} of {sec(clipMs)}</span>
+              </label>
+            ) : len - clipMs > 50 ? <span className="truncate text-amber-300">Clip is only {sec(clipMs)} long: its last frame stays until the next shot.</span>
+            : <span className="text-white/50">The whole clip is used</span>}
+        </div>
       </div>
-
-      {cut.kind === "broll" && clipMs !== undefined && (clipMs - len > 50 ? (
-        <label className="mt-1.5 flex items-center gap-2 text-xs text-white/80">
-          <span className="shrink-0">Clip starts at</span>
-          <input type="range" className="range on-dark min-w-0 flex-1" min={0} max={Math.floor(clipMs - len)} step={33} disabled={disabled}
-            value={clampClipIn(cut.clipInMs ?? 0, clipMs, len)}
-            style={{ ["--fill" as string]: `${(clampClipIn(cut.clipInMs ?? 0, clipMs, len) / (clipMs - len)) * 100}%` }}
-            // Show the shot's first frame while choosing where it starts.
-            onChange={(e) => { onChange(setClipIn(cuts, selected, Number(e.target.value)), `in:${selected}`); onSeek(cut.startMs); }} />
-          <span className="tabular w-20 shrink-0 text-right">{sec(clampClipIn(cut.clipInMs ?? 0, clipMs, len))} of {sec(clipMs)}</span>
-        </label>
-      ) : len - clipMs > 50 ? (
-        <p className="mt-1.5 text-xs text-amber-300">This clip is only {sec(clipMs)} long; its last frame is held for the rest of the cut.</p>
-      ) : null)}
       {note && <p className="mt-1.5 text-xs text-white/70">{note}</p>}
 
       <Dialog open={picking !== null} onOpenChange={(o) => { if (!o) setPicking(null); }} size="xl" title={`Choose a clip for cut ${(picking ?? 0) + 1}`}
