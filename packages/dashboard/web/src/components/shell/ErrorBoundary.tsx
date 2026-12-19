@@ -1,20 +1,25 @@
 import { Component, type ReactNode } from "react";
 import { AlertTriangle, RotateCw, ServerCrash } from "lucide-react";
 import { Button } from "../ui/button";
-import { isChunkLoadError } from "../../lib/chunk-reload";
+import { isChunkLoadError, newerBuildAvailable, reloadForNewBuild } from "../../lib/chunk-reload";
 
 /** Last-resort screen for render errors, with a retry and a details disclosure. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-  state = { error: null as Error | null };
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null; outdated: boolean }> {
+  state = { error: null as Error | null, outdated: false };
 
   static getDerivedStateFromError(error: Error) {
     return { error };
   }
 
+  /** An old page talking to an updated server: load the new page instead of showing an error nobody can act on. */
+  componentDidCatch() {
+    void newerBuildAvailable().then((outdated) => { if (outdated && !reloadForNewBuild()) this.setState({ outdated }); });
+  }
+
   render() {
     if (!this.state.error) return this.props.children;
     // The page was open across a rebuild (or the hosted login expired): a reload fixes it.
-    if (isChunkLoadError(this.state.error)) {
+    if (this.state.outdated || isChunkLoadError(this.state.error)) {
       return (
         <ErrorScreen
           title="The studio was updated"

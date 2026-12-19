@@ -29,6 +29,22 @@ export function reloadForNewBuild(): boolean {
   return true;
 }
 
+const mainBundle = (text: string) => /\/assets\/index-[\w-]+\.js/.exec(text)?.[0];
+
+/**
+ * Whether the server has a newer build than this page. A page left open across an update can also fail on data whose
+ * shape changed, which looks like any other error. False when it can't be told (offline, login expired, dev server).
+ */
+export async function newerBuildAvailable(): Promise<boolean> {
+  const own = mainBundle(document.querySelector<HTMLScriptElement>('script[src*="/assets/index-"]')?.src ?? "");
+  if (!own) return false;
+  try {
+    const response = await fetch("/studio", { cache: "no-store" });
+    const served = response.ok ? mainBundle(await response.text()) : undefined;
+    return !!served && served !== own;
+  } catch { return false; }
+}
+
 /** React.lazy that reloads once instead of failing when the page bundle was replaced by a new build. */
 export function lazyPage<T extends ComponentType<object>>(load: () => Promise<{ default: T }>) {
   return lazy(() => load().catch((err: unknown) => {
