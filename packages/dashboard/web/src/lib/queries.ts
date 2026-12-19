@@ -126,7 +126,7 @@ export function useAutopilot() {
     queryKey: keys.autopilot, queryFn: api.autopilot,
     refetchInterval: (q) => {
       const s = q.state.data;
-      return s?.writing || s?.learn.running || s?.briefs.some((b) => b.videos.some((v) => v.state === "waiting" || v.state === "making")) ? 4_000 : 30_000;
+      return s?.writing || s?.briefs.some((b) => b.videos.some((v) => v.state === "waiting" || v.state === "making")) ? 4_000 : 30_000;
     },
   });
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { autopilotBrief, mockApi } from "./mock-api";
 
-const setup = { offer: "Strukturierte Trading-Ausbildung mit klarem Regelwerk.", audience: "", rules: "", hooks: 3, seconds: 25, format: "presenter", presenter: null };
+const setup = { offer: "Strukturierte Trading-Ausbildung mit klarem Regelwerk.", audience: "", rules: "", hooks: 3, seconds: 25, presenter: null };
 
 test("from an empty start to an approved video: offer, brief, approval, check", async ({ page }) => {
   const api = await mockApi(page);
@@ -13,7 +13,7 @@ test("from an empty start to an approved video: offer, brief, approval, check", 
   await expect(save).toBeDisabled();
   await page.getByLabel("The offer").fill(setup.offer);
   await save.click();
-  await expect(page.getByTestId("knows")).toContainText("Learning from 10 ads with results: it knows the words of 0.");
+  await expect(page.getByTestId("knows")).toContainText("Learning from 10 ads with results.");
   await page.getByRole("button", { name: "Write a brief" }).click();
 
   const brief = page.getByTestId("brief-review");
@@ -102,11 +102,7 @@ test("a round shows what to do on Meta, then which hook won", async ({ page }) =
   await expect(card.getByRole("row", { name: /Hook B/ })).toContainText("42.0%");
   await expect(card.getByRole("row", { name: /Your ads on average/ })).toContainText("30.0%");
 
-  // Nothing is ever sent to Meta, and learning from ads says what it costs first.
-  await page.getByRole("button", { name: "Learn the words of 10 more" }).click();
-  await expect(page.getByRole("alertdialog")).toContainText("Uses ElevenLabs credits");
-  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
-  expect(api.calls.some((c) => c.path === "/api/autopilot/learn")).toBe(false);
+  await expect(page.getByText(/ElevenLabs|Voice only/)).toHaveCount(0);
 });
 
 test("the page and its navigation fit every width, from a small phone to a desktop", async ({ page }) => {

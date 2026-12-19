@@ -13,7 +13,6 @@ import { useConfirm } from "@/components/ui/dialog";
 import { Menu } from "@/components/ui/menu";
 import { Tip } from "@/components/ui/tooltip";
 import { PresenterPicker, toSaved } from "./PresenterPicker";
-import { voiceModelLabel } from "../studio/AvatarVoice";
 import { BRIEF_INPUT_ID, BRIEF_MAX as MAX, appendToBrief, setBriefDraft } from "./brief-draft";
 import { Ideas } from "./Ideas";
 
@@ -129,7 +128,7 @@ export function Composer({ sessionId, busy, hasMessages, reviewPending }:
                 onChange={(a) => patch({ presenter: a })}
                 footer={presenter && (
                   <span data-testid="presenter-voice">
-                    Voice: {avatarVoice.isPending ? "loading…" : voiceName ? `${voiceName} (avatar's own)` : "avatar's default"} · {voiceModelLabel(avatarVoice.data?.voiceModel)}
+                    Voice: {avatarVoice.isPending ? "loading…" : voiceName ? `${voiceName} (avatar's own)` : "avatar's default"}
                   </span>
                 )}
               />

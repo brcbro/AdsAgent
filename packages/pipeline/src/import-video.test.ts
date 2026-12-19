@@ -7,7 +7,7 @@ import { adDir, overlayFrame } from "@ai-ads/core";
 import { mergeClientMetadata } from "../../dashboard/src/routes/projects.js";
 import { resolveFfmpegBin } from "./ffmpeg-render.js";
 import {
-  downloadMetaVideo, importVideo, importedBeats, importedWords, isMetaVideoUrl, nearestAspect, shotsFromScenes, transcribeImport, wordsFromScribe,
+  downloadMetaVideo, importVideo, importedBeats, importedWords, isMetaVideoUrl, nearestAspect, shotsFromScenes,
 } from "./import-video.js";
 import { probeMediaDurationMs, runMedia } from "./media-exec.js";
 import { listRenderVersions } from "./versions.js";
@@ -23,15 +23,6 @@ test("scene changes become cuts without gaps or flashes", () => {
   assert.deepEqual(beats.map((b) => [b.startMs, b.endMs]), [[0, 2000], [2000, 5000], [5000, 9000]]);
   assert.ok(beats.every((b) => b.kind === "talking_head"));
   assert.equal(shotsFromScenes([], 9000).length, 1);
-});
-
-test("a transcript becomes ordered caption words", () => {
-  const words = wordsFromScribe([
-    { text: "Hallo", start: 0.1, end: 0.5, type: "word" }, { text: " ", start: 0.5, end: 0.6, type: "spacing" },
-    { text: "(Musik)", start: 0.6, end: 1, type: "audio_event" }, { text: "Welt.", start: 0.45, end: 1.2, type: "word" },
-    { text: "leer", start: null, end: null, type: "word" }, { text: "spät", start: 8, end: 12, type: "word" },
-  ], 9000);
-  assert.deepEqual(words, [{ word: "Hallo", startMs: 100, endMs: 500 }, { word: "Welt.", startMs: 500, endMs: 1200 }, { word: "spät", startMs: 8000, endMs: 9000 }]);
 });
 
 test("videos are only downloaded from Meta, and never without a limit", async (t) => {
@@ -69,16 +60,10 @@ test("import: a silent 4:5 clip becomes a ready project with its own cuts; bad f
   assert.equal((mergeClientMetadata(meta, { imported: null }, id).imported as { adId: string }).adId, "meta:1", "the editor cannot change where it came from");
 
   process.env.ELEVENLABS_API_KEY ??= "test";
-  let sent: FormData | undefined;
-  const words = await transcribeImport(meta, (async (_url: unknown, init: RequestInit) => {
-    sent = init.body as FormData;
-    return Response.json({ text: "Hallo", words: [{ text: "Hallo", start: 0, end: 0.5, type: "word" }] });
-  }) as typeof fetch);
-  assert.equal(words.length, 1);
-  assert.equal(sent?.get("timestamps_granularity"), "word");
+  // Videos transcribed while that was still offered keep their words.
+  const words = [{ word: "Hallo", startMs: 0, endMs: 500 }];
+  fs.writeFileSync(path.join(adDir(id), "transcript.json"), JSON.stringify({ words }));
   assert.deepEqual(importedWords(id), words);
-  await assert.rejects(transcribeImport(meta, (async () => new Response("no", { status: 401 })) as typeof fetch), /401/);
-  assert.deepEqual(importedWords(id), words, "a failed try keeps the old words");
 
   fs.writeFileSync(path.join(dir, "bad.mp4"), "not a video");
   await assert.rejects(importVideo(path.join(dir, "bad.mp4"), "x", { from: "file" }, `${id}_bad`), /could not be read as a video/);

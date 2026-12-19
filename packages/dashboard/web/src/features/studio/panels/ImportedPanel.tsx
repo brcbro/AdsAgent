@@ -1,12 +1,9 @@
 import { useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, AudioLines, Plus, RotateCcw, Scissors, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, RotateCcw, Scissors, Trash2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api, errorMessage } from "@/lib/api";
-import { keys, useStudioConfig } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/dialog";
 import { Disclosure, Hint, KeyValue, ProgressBar, Section } from "@/components/ui/primitives";
 import { IconButton } from "@/components/ui/button";
 import type { SequencePiece } from "@/lib/types";
@@ -14,38 +11,6 @@ import { NewHookDialog } from "./NewHookDialog";
 import { Seconds } from "./OverlaysPanel";
 import { useCaptionWords } from "../useCaptionWords";
 import { useStudio } from "../studio-context";
-
-/** Listens to the video and stores its words. Paid, so it always asks first. */
-export function TranscribeButton() {
-  const { project, draft } = useStudio();
-  const client = useQueryClient();
-  const confirm = useConfirm();
-  const voice = useStudioConfig().data?.services?.voice;
-  const [busy, setBusy] = useState(false);
-  async function run() {
-    if (!(await confirm({
-      title: "Get the spoken words?",
-      confirmLabel: "Get the words",
-      description: <>ElevenLabs listens to this video and returns its words with their timing, so you can add captions. <strong className="font-semibold text-fg">This uses ElevenLabs credits.</strong></>,
-    }))) return;
-    setBusy(true);
-    try {
-      await draft.saveNow();
-      const { project: next, words } = await api.transcribe(project.id);
-      client.setQueryData(keys.project(project.id), next);
-      await client.invalidateQueries({ queryKey: ["caption-preview", project.id] });
-      toast.success(`${words} words found`, { description: "Turn captions on under Captions to show them." });
-    } catch (err) {
-      toast.error("Couldn't get the words", { description: errorMessage(err) });
-    } finally { setBusy(false); }
-  }
-  return (
-    <>
-      <Button variant="secondary" className="w-full" loading={busy} disabled={voice === false} onClick={() => void run()}><AudioLines /> Get the spoken words</Button>
-      {voice === false && <Hint>ElevenLabs isn't configured — see Settings.</Hint>}
-    </>
-  );
-}
 
 /** The Script tab of an imported video: there is no script to voice, only what it already says. */
 export function ImportedPanel() {
@@ -56,11 +21,11 @@ export function ImportedPanel() {
     <>
       <HookSection />
       <LengthSection />
-      <Section title="What the video says">
-        {spoken.length
-          ? <p className="text-sm leading-relaxed whitespace-pre-wrap text-fg-secondary" lang="de">{spoken.map((w) => w.word).join(" ")}</p>
-          : <><Hint>Needed only for captions made here. If the video already has captions in the picture, you can skip this.</Hint><TranscribeButton /></>}
-      </Section>
+      {spoken.length > 0 && (
+        <Section title="What the video says">
+          <p className="text-sm leading-relaxed whitespace-pre-wrap text-fg-secondary" lang="de">{spoken.map((w) => w.word).join(" ")}</p>
+        </Section>
+      )}
       <Disclosure title="Where it came from" hint={source.from === "meta" ? "Meta ad" : "File"}>
         <KeyValue items={[
           ...(source.name ? [{ label: source.from === "meta" ? "Ad" : "File name", value: <span title={source.name}>{source.name}</span> }] : []),

@@ -15,7 +15,7 @@ segments. Full architecture and roadmap: [PLAN.md](PLAN.md).
 For direct Claude script generation, set `LLM_PROVIDER=anthropic`,
 `ANTHROPIC_API_KEY`, and `ANTHROPIC_MODEL=claude-haiku-5-5` in `.env`.
 OpenRouter remains available with `LLM_PROVIDER=openrouter` and its own key.
-Local previews require only ElevenLabs credentials. Avatar generation also requires HeyGen credentials.
+The dashboard needs HeyGen (presenter and voice) and an LLM key. ElevenLabs is not used by it any more; only the older command-line tools below still are.
 Voice generation defaults to `ELEVENLABS_MODEL=eleven_v4` and `ELEVENLABS_LANGUAGE=de`.
 
 To add B-roll on Windows, copy MP4, MOV, or WebM clips into `data/broll/clips/`.
@@ -111,7 +111,7 @@ deletes nothing, and merges the catalog. Catalog paths are re-based to each mach
 
 Open **Agent Studio**, describe your video, choose a target duration, and click
 **Send**. Pick a presenter (your own or from the HeyGen library); its own voice is used,
-spoken by HeyGen through ElevenLabs V4. The presenter delivers the hook, then B-roll, captions and music carry the rest.
+spoken by HeyGen in the presenter's voice. The presenter delivers the hook, then B-roll, captions and music carry the rest.
 This uses HeyGen API credits. Claude uses the saved conversation to write a German
 script; the HeyGen clip is generated, B-roll, captions and music are rendered locally, then the
 worker checks full video decoding, audio levels, resolution, duration, caption
@@ -145,15 +145,14 @@ same idempotency key within the safe window; uncertain submissions older than
 For the person who runs the ads. Describe the offer once; then every round goes like this:
 
 1. **Brief.** The app writes hooks, script, call to action and the reason behind them, from your ads' results and earlier briefs.
-2. **You approve it** (edit it, send it back with a note, or reject it). Only this click spends HeyGen or ElevenLabs credits: one video per hook.
+2. **You approve it** (edit it, send it back with a note, or reject it). Only this click spends HeyGen credits: one video per hook.
 3. **Videos are made** one after another by the worker, with B-roll, captions and music.
 4. **You check each video**, then download it and upload it in Meta Ads Manager **with its file name unchanged**. The app never uploads or changes anything on Meta.
 5. **Results.** The nightly sync recognises the ads by the code in the file name (`…_AF7K3QX2.mp4`), even when the ad has another name. A hook gets a
    verdict after 1,000 impressions and €20 on at least three days, or when its ad has stopped.
 6. **Next brief.** With a verdict in and nothing waiting for approval, the next brief is written by itself (switch it off at the top of the page).
 
-**Learn the words** transcribes up to ten of your scored Meta ads per click (ElevenLabs credits), so briefs can build on what was said and not
-only on numbers. Code: `packages/pipeline/src/ad-briefs.ts`, `packages/dashboard/src/routes/autopilot.ts`, `packages/core/src/adCode.ts`.
+Code: `packages/pipeline/src/ad-briefs.ts`, `packages/dashboard/src/routes/autopilot.ts`, `packages/core/src/adCode.ts`.
 
 ### Fonts
 

@@ -122,7 +122,6 @@ export const api = {
     upload<{ source: string; durationMs: number; name: string }>(`/api/projects/${enc(id)}/clips?name=${enc(file.name)}`, file, onProgress),
   newHook: (id: string, body: { bodyFromMs: number; hook: { project?: string; source?: string; inMs: number; outMs: number } }) =>
     request<{ projectId: string; started: boolean }>(`/api/projects/${enc(id)}/new-hook`, { json: body }),
-  transcribe: (id: string) => request<{ project: Project; words: number }>(`/api/projects/${enc(id)}/transcribe`, { json: {} }),
   studioConfig: () => request<StudioConfig>("/api/studio-config"),
   avatars: (params: { page: number; q?: string; portrait?: boolean; gender?: string; ownership?: "public" | "private"; all?: boolean; avatarV?: boolean }) => {
     const search = new URLSearchParams({ page: String(params.page) });
@@ -188,9 +187,8 @@ export const api = {
   autopilotSave: (id: string, content: BriefContent) => request<{ checks: HookCheck[] }>(`/api/autopilot/briefs/${enc(id)}`, { method: "PUT", json: content }),
   autopilotRewrite: (id: string, note: string, content: BriefContent) => request<{ ok: true }>(`/api/autopilot/briefs/${enc(id)}/rewrite`, { json: { note, content } }),
   autopilotSkip: (id: string, reason: string) => request<{ ok: true }>(`/api/autopilot/briefs/${enc(id)}/skip`, { json: { reason } }),
-  autopilotApprove: (id: string, body: { content: BriefContent; by: string; format: AutopilotSetup["format"]; presenterId?: string }) =>
+  autopilotApprove: (id: string, body: { content: BriefContent; by: string; presenterId: string }) =>
     request<{ ok: true; projectIds: string[] }>(`/api/autopilot/briefs/${enc(id)}/approve`, { json: body }),
-  autopilotLearn: () => request<{ ok: true }>("/api/autopilot/learn", { json: {} }),
 
   performance: () => request<PerformanceOverview>("/api/performance/overview"),
   performanceSync: () => request<SyncReport>("/api/performance/sync", { json: {} }),

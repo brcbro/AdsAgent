@@ -43,21 +43,19 @@ test("a video can be downloaded only after it is approved, in one step", async (
   await expect(page.getByTestId("review-button")).toHaveText(/Approved/);
 });
 
-test("presenter engine, motion, voice source, grain and colour match are saved with the project", async ({ page }) => {
+test("presenter engine, motion, grain and colour match are saved with the project", async ({ page }) => {
   await page.goto("/studio/proj_draft");
   await page.getByRole("tab", { name: "Presenter" }).click();
   await page.getByRole("button", { name: /^More options/ }).click();
   await page.getByLabel("Presenter quality").selectOption("avatar_v");
   await page.getByLabel("Gestures & expression").selectOption("calm");
-  await page.getByRole("radio", { name: "ElevenLabs" }).click();
-  await page.getByLabel("ElevenLabs voice ID").fill("voice123");
   await page.getByRole("tab", { name: "More" }).click();
   await page.getByRole("button", { name: /^Picture finishing/ }).click();
   await page.getByRole("switch", { name: /Match presenter colours/ }).click();
   await page.getByLabel("File name").fill("Concept1");
   await saved(page);
   const body = lastSave("proj_draft");
-  expect(body?.avatar).toMatchObject({ engine: "avatar_v", motionPreset: "calm", voiceSource: "elevenlabs", elevenLabsVoiceId: "voice123" });
+  expect(body?.avatar).toMatchObject({ engine: "avatar_v", motionPreset: "calm" });
   expect(body?.finish).toMatchObject({ matchColor: true });
   expect(body?.conceptName).toBe("Concept1");
 });

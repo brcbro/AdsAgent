@@ -2,12 +2,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FileText, Film, Sparkles, Upload, UserRound } from "lucide-react";
+import { FileText, Sparkles, Upload } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { titleFromScript } from "@/lib/format";
 import { usePrefs } from "@/lib/prefs";
 import { keys, usePresets } from "@/lib/queries";
-import type { AspectRatio, Project, VideoFormat } from "@/lib/types";
+import type { AspectRatio, Project } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ImportVideoForm } from "./ImportVideoForm";
@@ -27,7 +27,6 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [aspect, setAspect] = useState<AspectRatio>(prefs.defaultAspectRatio);
   const [start, setStart] = useState<Start>("blank");
   const [presetId, setPresetId] = useState(prefs.defaultPresetId);
-  const [format, setFormat] = useState<VideoFormat>("avatar_broll");
   const [concept, setConcept] = useState("");
   const [creating, setCreating] = useState(false);
   const [source, setSource] = useState<"script" | "video">("script");
@@ -38,7 +37,6 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
     setAspect(prefs.defaultAspectRatio);
     setPresetId(prefs.defaultPresetId);
     setStart("blank");
-    setFormat("avatar_broll");
     setConcept("");
     setSource("script");
   }, [open, prefs.defaultAspectRatio, prefs.defaultPresetId]);
@@ -62,7 +60,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
         scriptDe: script,
         aspectRatio: aspect,
         captions: { presetId, fontSize: preset?.fontSize ?? 32, bottomPercent: preset?.bottomPercent },
-        videoFormat: format,
+        videoFormat: "avatar_broll",
         ...(concept.trim() ? { creativeStrategy: { concept: concept.trim() } } : {}),
       });
       opened(project);
@@ -111,19 +109,6 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
             value={aspect}
             onChange={setAspect}
             options={ASPECT_OPTIONS}
-          />
-        </div>
-        <div>
-          <Label>Video type</Label>
-          <Segmented<VideoFormat>
-            label="Video type"
-            className="w-full"
-            value={format}
-            onChange={setFormat}
-            options={[
-              { value: "avatar_broll", label: <><UserRound /> Avatar + B-roll</> },
-              { value: "broll_voiceover", label: <><Film /> B-roll + voiceover</> },
-            ]}
           />
         </div>
         <div>

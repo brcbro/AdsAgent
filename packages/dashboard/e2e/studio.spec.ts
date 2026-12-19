@@ -86,11 +86,10 @@ test("there is no local preview; picking an avatar selects its own voice automat
   await expect(page.getByRole("button", { name: /local preview/i })).toHaveCount(0);
   await page.getByRole("button", { name: "Choose a presenter" }).click();
   const dialog = page.getByRole("dialog", { name: "Choose a presenter" });
-  // Own avatars come first; their own voice is selected with them, spoken through ElevenLabs V4.
+  // Own avatars come first; their own voice is selected with them.
   await dialog.getByRole("radio", { name: /My Twin/ }).click();
   const voice = dialog.getByTestId("avatar-voice");
   await expect(voice).toContainText("Meine Stimme");
-  await expect(voice).toContainText("ElevenLabs V4");
   // Another look of the HeyGen library avatar brings that avatar's voice instead.
   await dialog.getByRole("radio", { name: "HeyGen library" }).click();
   await dialog.getByRole("radio", { name: /Anna Office/ }).click();
@@ -123,7 +122,7 @@ test("asks before spending HeyGen credits, and cancelling sends nothing", async 
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("HeyGen credits");
   await expect(dialog).toContainText("Meine Stimme");
-  await expect(dialog).toContainText("ElevenLabs V4");
+  await expect(dialog).not.toContainText("ElevenLabs");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   expect(api.calls.some((c) => c.path.endsWith("/send"))).toBe(false);

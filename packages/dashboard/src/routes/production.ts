@@ -29,6 +29,8 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
   function prepareRender(id: string, body: unknown, status: "generating" | "rendering") {
     const existing = loadMetadata(id);
     const merged = mergeClientMetadata(existing ?? {}, body, id);
+    // New recordings always use the presenter's HeyGen voice; older projects may still name ElevenLabs.
+    if (status === "generating" && merged.avatar) merged.avatar = { ...(merged.avatar as ProjectMetadata["avatar"]), voiceSource: undefined, elevenLabsVoiceId: undefined };
     merged.status = status;
     delete merged.error;
     merged.createdAt ??= new Date().toISOString();
@@ -51,8 +53,9 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
   /** Why a project can't be produced from scratch, or null. */
   function cannotProduce(meta: ProjectMetadata): string | null {
     if (meta.imported) return "This is an imported video: it has no presenter or voice to create. Use Update video.";
-    if (!isVoiceoverFormat(meta) && !meta.avatar?.heygenAvatarId) return "Select an avatar first";
-    if (!isVoiceoverFormat(meta) && !avatarAllowed(meta.avatar.heygenAvatarId, meta.avatar.ownership)) {
+    if (isVoiceoverFormat(meta)) return "Voice-only videos are no longer made. Choose a presenter.";
+    if (!meta.avatar?.heygenAvatarId) return "Select an avatar first";
+    if (!avatarAllowed(meta.avatar.heygenAvatarId, meta.avatar.ownership)) {
       return "This presenter is not on the approved shortlist. Choose a shortlisted presenter.";
     }
     if (!meta.scriptDe?.trim()) return "Script is required";
@@ -61,8 +64,7 @@ export function registerProductionRoutes(app: express.Express, ctx: DashboardCon
   }
 
   /**
-   * Save form + produce video: the selected HeyGen avatar and voice for the hook then B-roll ("Avatar + B-roll"),
-   * or ElevenLabs narration over B-roll the whole way ("B-roll + voiceover"); then captions and music.
+   * Save form + produce video: the selected HeyGen avatar and voice for the hook, then B-roll, captions and music.
    */
   app.post("/api/projects/:id/send", (req, res) => {
     if (isRendering()) return res.status(409).json({ error: "A render is already in progress" });

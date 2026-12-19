@@ -72,16 +72,15 @@ function StageBody() {
 function SetupChecklist() {
   const { draft, actions, setInspectorTab, openPresenterPicker } = useStudio();
   const d = draft.draft!;
-  const voiceOnly = d.videoFormat === "broll_voiceover";
   const hasScript = !!d.scriptDe?.trim();
-  const hasPresenter = voiceOnly || !!d.avatar?.heygenAvatarId;
+  const hasPresenter = d.videoFormat !== "broll_voiceover" && !!d.avatar?.heygenAvatarId;
   const create = actions.primary;
   const reason = actions.reasons[create];
   const steps = [
     { title: "Write the script", text: hasScript ? `${d.scriptDe!.trim().split(/\s+/).length} words` : "What should the video say?", done: hasScript,
       button: hasScript ? "Edit" : "Write it", run: () => { setInspectorTab("script"); setTimeout(() => document.getElementById("script")?.focus(), 50); } },
-    { title: "Choose who speaks", text: voiceOnly ? "Voice only, no presenter" : hasPresenter ? d.avatar.name ?? "Presenter chosen" : "Their own voice comes with them.", done: hasPresenter,
-      button: hasPresenter ? "Change" : "Choose a presenter", run: voiceOnly ? () => setInspectorTab("presenter") : openPresenterPicker },
+    { title: "Choose who speaks", text: hasPresenter ? d.avatar.name ?? "Presenter chosen" : "Their own voice comes with them.", done: hasPresenter,
+      button: hasPresenter ? "Change" : "Choose a presenter", run: openPresenterPicker },
     { title: "Create the video", text: reason && hasScript && hasPresenter ? reason : "You are asked before any credits are used.", done: false,
       button: "Create", run: () => void actions.run(create), disabled: !!reason },
   ];

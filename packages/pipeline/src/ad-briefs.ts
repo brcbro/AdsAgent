@@ -57,7 +57,6 @@ export const AutopilotSetup = z.object({
   rules: z.string().trim().max(1000).default(""),
   hooks: z.number().int().min(1).max(MAX_HOOKS).default(3),
   seconds: z.number().int().min(15).max(45).default(25),
-  format: z.enum(["presenter", "voiceover"]).default("presenter"),
   presenter: z.object({
     id: z.string().min(1).max(200), name: z.string().max(200).default(""), image: z.string().max(2000).optional(),
     gender: z.string().max(20).optional(), ownership: z.enum(["public", "private"]).optional(),
@@ -88,7 +87,7 @@ export interface AdBrief extends AdBriefContent {
   auto?: boolean;
   /** Notes given for a rewrite, oldest first. */
   notes?: string[];
-  format: AutopilotSetup["format"]; presenter: AutopilotSetup["presenter"];
+  presenter: AutopilotSetup["presenter"];
   createdAt: string; updatedAt: string;
   approvedAt?: string; approvedBy?: string; skippedReason?: string;
   projectIds: string[];
@@ -228,7 +227,7 @@ export async function writeBrief(opts: WriteBriefOptions): Promise<WrittenBrief>
   const request = [
     `Write one brief with exactly ${setup.hooks} hook${setup.hooks === 1 ? "" : "s"}.`,
     `Each finished script (hook + body + call to action) should take about ${setup.seconds} seconds: ${Math.round(budget * 0.8)} to ${Math.round(budget * 1.15)} characters in total.`,
-    setup.format === "presenter" ? "A presenter says the hook to the camera; the body is spoken over B-roll." : "There is no presenter: a voice speaks over B-roll the whole time.",
+    "A presenter says the hook to the camera; the body is spoken over B-roll.",
     `So keep each hook under 85 characters, ctaDe under 90 and bodyDe under ${Math.max(90, Math.round(budget * 1.1) - 160)}.`,
     `Offer: ${setup.offer}`,
     setup.audience && `Audience: ${setup.audience}`,
@@ -269,20 +268,18 @@ export async function writeBrief(opts: WriteBriefOptions): Promise<WrittenBrief>
 /** The videos of an approved brief as projects: the first hook's, then one per other hook. */
 export function briefProjects(brief: AdBrief, baseId = `brief${brief.number}_${Date.now().toString(36)}`, now = new Date().toISOString()): ProjectMetadata[] {
   const [first, ...others] = brief.hooks.map((h) => squash(h.text));
-  const presenter = brief.format === "presenter" ? brief.presenter : null;
-  if (brief.format === "presenter" && !presenter) throw userError("Choose a presenter first");
+  const presenter = brief.presenter;
+  if (!presenter) throw userError("Choose a presenter first");
   const parent = ProjectMetadata.parse({
     id: baseId, title: `${brief.title}${others.length ? " · Hook A" : ""}`, conceptName: `B${brief.number} ${brief.title}`.slice(0, 80),
     scriptDe: briefScripts(brief)[0], hookDe: first, hookVariants: others.length ? others : undefined,
-    videoFormat: presenter ? "avatar_broll" : "broll_voiceover", introMs: 3000, avatarUntil: "hook", aspectRatio: "9:16", brollCutMs: 1800,
+    videoFormat: "avatar_broll", introMs: 3000, avatarUntil: "hook", aspectRatio: "9:16", brollCutMs: 1800,
     creativeStrategy: {
       concept: squash(`${brief.angle}. ${brief.visualDirection.join(", ")}`).slice(0, 2000), audience: brief.persona.slice(0, 500), tone: brief.tone,
       ...(brief.brollCategories.length ? { brollCategories: brief.brollCategories } : {}),
     },
-    avatar: presenter
-      ? { heygenAvatarId: presenter.id, name: presenter.name, previewImageUrl: presenter.image, ownership: presenter.ownership,
-          ...(presenter.gender === "male" || presenter.gender === "female" ? { gender: presenter.gender } : {}) }
-      : { heygenAvatarId: "", name: "Voice only" },
+    avatar: { heygenAvatarId: presenter.id, name: presenter.name, previewImageUrl: presenter.image, ownership: presenter.ownership,
+      ...(presenter.gender === "male" || presenter.gender === "female" ? { gender: presenter.gender } : {}) },
     avatarVolume: 1, music: { ...DEFAULT_MUSIC, volume: 0.15 },
     captions: { presetId: "poppins-bold-italic-pop", fontSize: 68, bottomPercent: 30, background: "none" },
     status: "draft", createdAt: now, updatedAt: now,
@@ -295,10 +292,10 @@ export function briefProjects(brief: AdBrief, baseId = `brief${brief.number}_${D
  * another. `content` is the brief as the person left it on screen. A second click finds it already approved.
  */
 export function approveBrief(deps: { briefs: BriefStore; agent: Pick<AgentStore, "enqueueProjects">; saveProject: (meta: ProjectMetadata) => void }, id: string,
-  input: { content: unknown; by: string; format: AutopilotSetup["format"]; presenter: AutopilotSetup["presenter"] }): AdBrief {
+  input: { content: unknown; by: string; presenter: AutopilotSetup["presenter"] }): AdBrief {
   const current = deps.briefs.get(id);
   if (current.status !== "review") throw userError("This brief was already decided", 409);
-  const brief: AdBrief = { ...current, ...AdBriefContent.parse(input.content), format: input.format, presenter: input.presenter };
+  const brief: AdBrief = { ...current, ...AdBriefContent.parse(input.content), presenter: input.presenter };
   const problems = briefProblems(brief);
   if (problems.length) throw userError(`Change this first: ${problems.join(" ")}`);
   const by = input.by.trim().slice(0, 80);
@@ -308,7 +305,7 @@ export function approveBrief(deps: { briefs: BriefStore; agent: Pick<AgentStore,
     for (const meta of projects) deps.saveProject(meta);
     deps.agent.enqueueProjects(`Brief ${brief.number}: ${brief.title}`, projects.map((meta) => ({
       projectId: meta.id, title: meta.title, scriptDe: meta.scriptDe, targetSeconds: Math.round(meta.scriptDe.length / CHARS_PER_SECOND),
-      avatarId: meta.avatar.heygenAvatarId || undefined, avatarName: meta.avatar.name, rationale: brief.why, usedPatternIds: brief.usedPatternIds,
+      avatarId: meta.avatar.heygenAvatarId, avatarName: meta.avatar.name, rationale: brief.why, usedPatternIds: brief.usedPatternIds,
     })));
   } catch (err) {
     // Only the folders made a moment ago, under ids nothing else has.

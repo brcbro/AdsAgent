@@ -493,7 +493,7 @@ export interface Suggestion {
 }
 /* Autopilot: pipeline/src/ad-briefs.ts and dashboard/src/routes/autopilot.ts */
 export interface AutopilotSetup {
-  offer: string; audience: string; rules: string; hooks: number; seconds: number; format: "presenter" | "voiceover";
+  offer: string; audience: string; rules: string; hooks: number; seconds: number;
   presenter: { id: string; name: string; image?: string; gender?: string; ownership?: "public" | "private" } | null;
 }
 export interface BriefContent {
@@ -511,14 +511,13 @@ export interface BriefVideo {
 }
 export interface AutopilotBrief extends BriefContent {
   id: string; number: number; status: "review" | "approved" | "skipped"; why: string; tests: string; auto?: boolean; notes?: string[];
-  format: AutopilotSetup["format"]; presenter: AutopilotSetup["presenter"]; sourceBriefs: number[]; sources: string[];
+  presenter: AutopilotSetup["presenter"]; sourceBriefs: number[]; sources: string[];
   createdAt: string; approvedAt?: string; approvedBy?: string; skippedReason?: string; checks: HookCheck[]; videos: BriefVideo[];
   results?: { measuredAt: string; hooks: HookResult[]; average: { hookRate?: number; ctr?: number }; best?: string; summary: string; complete: boolean };
 }
 export interface AutopilotState {
   setup: AutopilotSetup | null; auto: boolean; llmConfigured: boolean; writing: { since: string; what: "new" | "rewrite" } | null; writeError: string | null;
-  knows: { ads: number; analysed: number; briefs: number; toHear: number; accounts: number };
-  learn: { running: boolean; total: number; done: number; failed: string[]; error: string | null };
+  knows: { ads: number; analysed: number; briefs: number; accounts: number };
   briefs: AutopilotBrief[];
 }
 export interface KbBriefing {

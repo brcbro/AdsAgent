@@ -10,7 +10,6 @@ import { Chip, Hint, RangeField, Section, Skeleton, SwitchRow } from "@/componen
 import { useStudio } from "../studio-context";
 import { CaptionSample } from "../captionStyle";
 import { CaptionTextSection } from "./CaptionTextSection";
-import { TranscribeButton } from "./ImportedPanel";
 import { useCaptionWords } from "../useCaptionWords";
 
 type Filter = "all" | "premium" | "word" | "phrase" | "favorites";
@@ -42,6 +41,9 @@ export function CaptionsPanel() {
   const toggleFavorite = (id: string) =>
     setPrefs((prev) => ({ favoritePresets: prev.favoritePresets.includes(id) ? prev.favoritePresets.filter((x) => x !== id) : [...prev.favoritePresets, id] }));
 
+  // Captions are timed from the presenter's recording; an imported video has none.
+  if (project.imported && !spoken.length) return <Section title="Captions"><Hint>Captions can only be added to videos made here. An imported video keeps the captions that are already in its picture.</Hint></Section>;
+
   const captionSwitch = (
     <Section title="Captions">
       <SwitchRow title="Show captions" description={project.imported ? "Leave off if the video already has captions in the picture" : undefined} checked={on}
@@ -50,7 +52,6 @@ export function CaptionsPanel() {
           const p = presets.find((x) => x.id === prefs.defaultPresetId) ?? presets[0];
           if (p) choose(p);
         }} />
-      {project.imported && !spoken.length && <><Hint>Captions need the words that are spoken in the video.</Hint><TranscribeButton /></>}
     </Section>
   );
   if (!on) return captionSwitch;

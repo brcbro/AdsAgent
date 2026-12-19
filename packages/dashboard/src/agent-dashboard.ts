@@ -90,7 +90,7 @@ export function installAgentDashboard(app: express.Express, manualBusy: () => bo
   // The list view polls this; it carries chat summaries (no message bodies) and the recent jobs plus every active one.
   app.get("/api/agent/state", (_req, res) => res.json({
     sessions: store.sessionSummaries(), jobs: store.jobs({ limit: JOB_PAGE }), totalJobs: store.jobCount(), workerRunning: !!worker,
-    mode: "Claude → HeyGen v3 presenter + its own voice (ElevenLabs V4 engine) → B-roll → technical quality checks" }));
+    mode: "Claude → HeyGen v3 presenter + its own voice → B-roll → technical quality checks" }));
   app.get("/api/agent/worker", (req, res) => res.json({ running: !!worker, ...workerInfo, restarts: Math.max(0, workerInfo.restarts),
     log: tailLog(Math.min(Math.max(Math.trunc(Number(req.query.lines ?? 80)) || 80, 1), 1000)) }));
   app.get("/api/agent/sessions", (req, res) => {

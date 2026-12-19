@@ -4,14 +4,14 @@ import { api, errorMessage } from "@/lib/api";
 import type { SavedAvatar } from "@/lib/prefs";
 import type { AutopilotSetup } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { Hint, Label, Segmented, Select, Textarea } from "@/components/ui/primitives";
+import { Hint, Label, Select, Textarea } from "@/components/ui/primitives";
 import { PresenterPicker } from "../agent/PresenterPicker";
 
 export const toPresenter = (a: SavedAvatar | null): AutopilotSetup["presenter"] => (a ? { id: a.id, name: a.name, image: a.image, gender: a.gender, ownership: a.ownership } : null);
 
 /** What every brief starts from. Asked once; can be changed any time. */
 export function SetupForm({ setup, onSaved, onCancel, className }: { setup: AutopilotSetup | null; onSaved: () => void; onCancel?: () => void; className?: string }) {
-  const [form, setForm] = useState<AutopilotSetup>(setup ?? { offer: "", audience: "", rules: "", hooks: 3, seconds: 25, format: "presenter", presenter: null });
+  const [form, setForm] = useState<AutopilotSetup>(setup ?? { offer: "", audience: "", rules: "", hooks: 3, seconds: 25, presenter: null });
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<AutopilotSetup>) => setForm((f) => ({ ...f, ...patch }));
 
@@ -56,7 +56,7 @@ export function SetupForm({ setup, onSaved, onCancel, className }: { setup: Auto
           </Select>
         </div>
       </div>
-      <FormatChoice format={form.format} presenter={form.presenter} onChange={set} />
+      <PresenterChoice presenter={form.presenter} onChange={(presenter) => set({ presenter })} />
       <div className="flex justify-end gap-2 border-t border-line pt-4">
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         <Button type="submit" variant="primary" loading={busy} disabled={form.offer.trim().length < 20}>Save</Button>
@@ -65,18 +65,13 @@ export function SetupForm({ setup, onSaved, onCancel, className }: { setup: Auto
   );
 }
 
-/** Who speaks: shared by the defaults and the approval. */
-export function FormatChoice({ format, presenter, onChange }: {
-  format: AutopilotSetup["format"]; presenter: AutopilotSetup["presenter"]; onChange: (patch: Pick<Partial<AutopilotSetup>, "format" | "presenter">) => void;
-}) {
+/** Who says the hook on screen: shared by the defaults and the approval. */
+export function PresenterChoice({ presenter, onChange }: { presenter: AutopilotSetup["presenter"]; onChange: (presenter: AutopilotSetup["presenter"]) => void }) {
   return (
     <div>
-      <div className="mb-1.5 text-sm font-medium text-fg">Who speaks?</div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented label="Who speaks" value={format} onChange={(v) => onChange({ format: v })} options={[{ value: "presenter", label: "A presenter" }, { value: "voiceover", label: "Voice only" }]} />
-        {format === "presenter" && <PresenterPicker className="h-9" value={presenter} onChange={(a) => onChange({ presenter: toPresenter(a) })} />}
-      </div>
-      <Hint>{format === "presenter" ? "The presenter says the hook, then B-roll takes over. Each hook uses HeyGen credits for a full video." : "A voice over B-roll the whole way. Cheaper: ElevenLabs credits only."}</Hint>
+      <div className="mb-1.5 text-sm font-medium text-fg">Presenter</div>
+      <PresenterPicker className="h-9 w-fit max-w-full" value={presenter} onChange={(a) => onChange(toPresenter(a))} />
+      <Hint>The presenter says the hook, then B-roll takes over. Each hook uses HeyGen credits for a full video.</Hint>
     </div>
   );
 }

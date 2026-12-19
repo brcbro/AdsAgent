@@ -335,7 +335,6 @@ export function registerProjectRoutes(app: express.Express, opts: { onApproved?:
       outputFolder: path.relative(REPO_ROOT, SESSION_VIDEO_DIR) || SESSION_VIDEO_DIR,
       services: {
         scripts: config.llmProvider() === "anthropic" ? configured("ANTHROPIC_API_KEY") : configured("OPENROUTER_API_KEY"),
-        voice: configured("ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID"),
         avatar: configured("HEYGEN_API_KEY"),
       },
     });

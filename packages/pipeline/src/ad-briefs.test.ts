@@ -3,7 +3,7 @@ import test from "node:test";
 import { adCode, adCodesIn, type ProjectMetadata } from "@ai-ads/core";
 import { PerformanceStore, linkByVideoTitle, matchProject, rescore, type AdPlatformAdapter } from "@ai-ads/performance";
 import { AgentStore } from "./agent-store.js";
-import { AutopilotSetup, BriefStore, approveBrief, briefEvidence, briefProjects, briefVideos, measureAll, writeBrief, type AdBrief } from "./ad-briefs.js";
+import { AutopilotSetup, BriefStore, approveBrief, briefEvidence, briefVideos, measureAll, writeBrief, type AdBrief } from "./ad-briefs.js";
 import { splitScript } from "./hook-variants.js";
 
 /* Everything here runs on databases in memory and a pretend writer: no AI, HeyGen, ElevenLabs or Meta call is made. */
@@ -16,7 +16,7 @@ const content = {
   ctaDe: "Klick jetzt auf den Link und sieh dir das Training an.", visualDirection: ["Desk with charts"], brollCategories: ["Trading" as const],
 };
 const reply = { ...content, why: "Little data yet.", tests: "Which opening works best.", usedPatternIds: ["hook_type:invented"], sourceAdIds: ["meta:1", "meta:made-up"], sourceBriefs: [1, 99] };
-const newBrief = (briefs: BriefStore) => briefs.add({ ...reply, usedPatternIds: ["hook_type:question"], learnedFrom: { ads: 0, analysed: 0, briefs: 0 }, format: "presenter", presenter: setup.presenter });
+const newBrief = (briefs: BriefStore) => briefs.add({ ...reply, usedPatternIds: ["hook_type:question"], learnedFrom: { ads: 0, analysed: 0, briefs: 0 }, presenter: setup.presenter });
 
 /** Daily numbers for one ad. */
 function run(perf: PerformanceStore, id: string, name: string, days: string[], hookRate: number, ctr = 0.02, perDay = 2000) {
@@ -81,7 +81,7 @@ test("approving makes one video per hook and queues them in order, exactly once"
   const saved = new Map<string, ProjectMetadata>();
   const deps = { briefs, agent, saveProject: (m: ProjectMetadata) => void saved.set(m.id, m) };
   const brief = newBrief(briefs);
-  const input = { content, by: "Mia", format: "presenter" as const, presenter: setup.presenter };
+  const input = { content, by: "Mia", presenter: setup.presenter };
   assert.throws(() => approveBrief(deps, brief.id, { ...input, content: { ...content, bodyDe: "Das ist völlig risikofrei für dich." } }), /risikofrei/);
   assert.throws(() => approveBrief(deps, brief.id, { ...input, presenter: null }), /Choose a presenter/);
   assert.throws(() => approveBrief(deps, brief.id, { ...input, by: " " }), /name/);
@@ -108,16 +108,14 @@ test("a failed queue leaves the brief undecided", () => {
   const briefs = new BriefStore(":memory:");
   const brief = newBrief(briefs);
   assert.throws(() => approveBrief({ briefs, agent: { enqueueProjects: () => { throw new Error("database is locked"); } }, saveProject: () => {} }, brief.id,
-    { content, by: "Mia", format: "voiceover", presenter: null }), /locked/);
+    { content, by: "Mia", presenter: setup.presenter }), /locked/);
   assert.equal(briefs.get(brief.id).status, "review");
-  const [voice] = briefProjects({ ...brief, format: "voiceover" });
-  assert.equal(voice.videoFormat, "broll_voiceover"); assert.equal(voice.avatar.heygenAvatarId, "");
   briefs.close();
 });
 
 test("results: no verdict too early, then the best hook, kept after the ads leave the 30-day window, and the next brief sees it", () => {
   const perf = new PerformanceStore(":memory:"), briefs = new BriefStore(":memory:");
-  const made = briefs.add({ ...reply, usedPatternIds: [], learnedFrom: { ads: 0, analysed: 0, briefs: 0 }, format: "presenter", presenter: setup.presenter });
+  const made = briefs.add({ ...reply, usedPatternIds: [], learnedFrom: { ads: 0, analysed: 0, briefs: 0 }, presenter: setup.presenter });
   const ids = ["b1", "b1_hb", "b1_hc"];
   const brief: AdBrief = briefs.save({ ...made, status: "approved", projectIds: ids });
   const opts = { projectIds: ids };

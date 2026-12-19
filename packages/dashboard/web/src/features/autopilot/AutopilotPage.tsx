@@ -1,13 +1,12 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Ear, Repeat, Sparkles } from "lucide-react";
+import { AlertTriangle, Repeat, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/format";
 import { keys, useAutopilot } from "@/lib/queries";
 import type { AutopilotState } from "@/lib/types";
 import { Button, DisabledReason } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/dialog";
 import { EmptyState, Input, Skeleton, Spinner, Switch } from "@/components/ui/primitives";
 import { BriefReview } from "./BriefReview";
 import { RoundCard } from "./RoundCard";
@@ -32,7 +31,6 @@ function currentStep(s: AutopilotState): number {
 export function AutopilotPage() {
   const q = useAutopilot();
   const client = useQueryClient();
-  const confirm = useConfirm();
   const [editSetup, setEditSetup] = useState(false);
   const [wish, setWish] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,13 +47,6 @@ export function AutopilotPage() {
   const review = s.briefs.find((b) => b.status === "review");
   const rounds = s.briefs.filter((b) => b.status !== "review");
   const step = currentStep(s);
-
-  async function hear() {
-    const n = s.knows.toHear;
-    if (!await confirm({ title: `Listen to ${n} of your ads?`, confirmLabel: `Listen to ${n} ad${n === 1 ? "" : "s"}`,
-      description: "Downloads their videos from Meta and writes down what is said, so briefs can build on your own words and not only on numbers. Uses ElevenLabs credits for about a minute of audio per ad, or less." })) return;
-    await act(() => api.autopilotLearn(), "Couldn't start listening");
-  }
 
   return (
     <div className="h-full overflow-y-auto">
@@ -92,14 +83,10 @@ export function AutopilotPage() {
                 <p className="min-w-0 flex-1 text-fg-secondary" data-testid="knows">
                   {s.knows.ads === 0
                     ? s.knows.accounts ? "No ad has enough data yet, so the first briefs use proven ad formulas." : "Meta is not connected yet, so briefs use proven ad formulas. Connect it on the Performance page."
-                    : <>Learning from <strong className="font-semibold text-fg">{s.knows.ads} ad{s.knows.ads === 1 ? "" : "s"}</strong> with results: it knows the words of {s.knows.analysed}{s.knows.briefs > 0 && <> and the outcome of {s.knows.briefs} earlier brief{s.knows.briefs === 1 ? "" : "s"}</>}.</>}
+                    : <>Learning from <strong className="font-semibold text-fg">{s.knows.ads} ad{s.knows.ads === 1 ? "" : "s"}</strong> with results{s.knows.analysed > 0 && <>, {s.knows.analysed} of them with their script</>}{s.knows.briefs > 0 && <>, and from {s.knows.briefs} earlier brief{s.knows.briefs === 1 ? "" : "s"}</>}.</>}
                 </p>
-                {s.learn.running
-                  ? <span className="inline-flex items-center gap-2 text-fg-secondary"><Spinner /> Listening to ad {Math.min(s.learn.done + 1, s.learn.total)} of {s.learn.total}</span>
-                  : s.knows.toHear > 0 && <Button size="sm" disabled={busy} onClick={() => void hear()}><Ear /> Learn the words of {s.knows.toHear} more</Button>}
                 <button type="button" className="text-sm font-medium text-accent hover:underline" onClick={() => setEditSetup(true)}>Edit offer and defaults</button>
               </div>
-              {!s.learn.running && s.learn.failed.length > 0 && <p className="mt-2 text-xs text-warning">{s.learn.failed.length} ad{s.learn.failed.length === 1 ? "" : "s"} could not be read: {s.learn.error}</p>}
             </section>
 
             {s.writeError && !s.writing && (

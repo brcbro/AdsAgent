@@ -81,7 +81,7 @@ export function fixtures() {
   // Empty until a test sets it up.
   const autopilot: Record<string, unknown> & { briefs: Array<Record<string, unknown>> } = {
     setup: null, auto: true, llmConfigured: true, writing: null, writeError: null,
-    knows: { ads: 10, analysed: 0, briefs: 0, toHear: 10, accounts: 1 }, learn: { running: false, total: 0, done: 0, failed: [], error: null }, briefs: [],
+    knows: { ads: 10, analysed: 0, briefs: 0, accounts: 1 }, briefs: [],
   };
   return { projects, versions, agent, broll, music, ingest, metaConnections, autopilot };
 }
@@ -93,7 +93,7 @@ export function autopilotBrief(): Record<string, unknown> {
     hooks: [{ text: "Handelst du noch nach Bauchgefühl?", idea: "A question that hurts a little" }, { text: "Hör auf zu raten.", idea: "A command" }, { text: "Die meisten Trader haben keinen Plan.", idea: "A bold claim" }],
     bodyDe: "Wir zeigen dir ein festes Regelwerk für jeden Handelstag.", ctaDe: "Klick jetzt auf den Link.", visualDirection: ["Desk with charts"], brollCategories: ["Trading"],
     why: "Your best ad opened with a question, so this brief keeps that and sharpens it.", tests: "Whether a question beats a command.", usedPatternIds: [], sourceAdIds: ["meta:1"], sourceBriefs: [], sources: ["Batch #004 Ad 24_Hook B"],
-    format: "presenter", presenter: { id: "presenter_1", name: "Anna Office", ownership: "private" }, createdAt: iso(1), videos: [], projectIds: [],
+    presenter: { id: "presenter_1", name: "Anna Office", ownership: "private" }, createdAt: iso(1), videos: [], projectIds: [],
   };
   return { ...b, checks: checksFor(b) };
 }

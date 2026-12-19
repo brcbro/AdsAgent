@@ -5,7 +5,7 @@ import type express from "express";
 import { ProjectMetadata, adDir, ensureDir, type SequencePiece } from "@ai-ads/core";
 import {
   CLIP_ID, addClip, clipsDir, downloadMetaVideo, importVideo, importedBeats, importedWords, listProjects, loadMetadata, originalFile, pieceFile, saveMetadata,
-  sourceWords, suggestHookEnd, transcribeImport,
+  sourceWords, suggestHookEnd,
 } from "@ai-ads/pipeline";
 import { probeMediaDurationMs } from "../../../pipeline/src/media-exec.js";
 import type { DashboardContext } from "../context.js";
@@ -68,21 +68,6 @@ export function registerImportRoutes(app: express.Express, metaVideo: MetaVideoL
       running.set(adId, job);
     }
     res.json({ projectId: await job, existing: false });
-  }));
-
-  /** Words for captions; paid, so the editor asks first. The transcript also becomes the project's script text. */
-  app.post("/api/projects/:id/transcribe", asyncHandler(async (req, res) => {
-    const id = String(req.params.id);
-    const meta = loadMetadata(id);
-    if (!meta) { res.status(404).json({ error: "Project not found" }); return; }
-    if (importedWords(id).length && !req.body?.again) { res.status(409).json({ error: "This video is already transcribed" }); return; }
-    const words = await transcribeImport(meta);
-    // Read again: the project may have been edited meanwhile.
-    const now = loadMetadata(id) ?? meta;
-    now.scriptDe = words.map((w) => w.word).join(" ");
-    now.updatedAt = new Date().toISOString();
-    saveMetadata(now);
-    res.json({ project: withSourceClip(now), words: words.length });
   }));
 
   const imported = (id: string) => {

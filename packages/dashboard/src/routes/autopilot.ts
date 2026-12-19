@@ -1,19 +1,14 @@
-import fs from "node:fs";
-import path from "node:path";
 import type express from "express";
-import { ensureDir } from "@ai-ads/core";
-import { CREATIVES_DIR, PerformanceStore } from "@ai-ads/performance";
+import { PerformanceStore } from "@ai-ads/performance";
 import {
-  AdBriefContent, AutopilotSetup, BriefStore, approveBrief, briefEvidence, briefVideos, checkBrief, downloadMetaVideo, loadMetadata, measureAll, saveMetadata,
-  transcribeVideo, writeBrief, type AdBrief,
+  AdBriefContent, AutopilotSetup, BriefStore, approveBrief, briefEvidence, briefVideos, checkBrief, loadMetadata, measureAll, saveMetadata,
+  writeBrief, type AdBrief,
 } from "@ai-ads/pipeline";
 import { AgentStore } from "../../../pipeline/src/agent-store.js";
 import { avatarAllowed, cachedAvatars } from "../../../pipeline/src/avatar-catalog.js";
 import { llmConfigured } from "../teardown-deps.js";
 import type { registerPerformanceRoutes } from "./performance.js";
 
-/** Ads listened to per click: enough to learn from, small enough to keep the cost in view. */
-const LEARN_MAX = 10;
 const MEASURE_EVERY_MS = 60_000;
 
 /** The loop from brief to results and back (pipeline/src/ad-briefs.ts). */
@@ -29,7 +24,6 @@ export function registerAutopilotRoutes(app: express.Express, performance: Retur
 
   let writing: { since: string; what: "new" | "rewrite" } | null = null;
   let writeError: string | null = null;
-  const learn = { running: false, total: 0, done: 0, failed: [] as string[], error: null as string | null };
 
   let measuredAt = 0;
   const measure = () => { measuredAt = Date.now(); return measureAll(briefs, perf); };
@@ -52,7 +46,7 @@ export function registerAutopilotRoutes(app: express.Express, performance: Retur
           briefs.save({ ...now, ...written, notes: [...(now.notes ?? []), ...(options.note ? [options.note] : [])] });
           return;
         }
-        briefs.add({ ...written, format: current.format, presenter: current.presenter, auto: options.auto || undefined });
+        briefs.add({ ...written, presenter: current.presenter, auto: options.auto || undefined });
         // Their results were in front of the writer; they don't start another brief.
         for (const b of ready) briefs.save({ ...briefs.get(b.id), followedUp: true });
       } catch (err) {
@@ -69,15 +63,6 @@ export function registerAutopilotRoutes(app: express.Express, performance: Retur
     startWriting({ auto: true });
   });
 
-  const stem = (adId: string) => adId.replace(/[^a-z0-9_-]/gi, "_"); // the name the analysis looks for
-  /** Scored Meta ads whose words are not known yet, best first. */
-  const unheard = () => {
-    const analysed = new Set(perf.teardowns().filter((t) => t.status === "done").map((t) => t.adId));
-    return perf.scores().filter((s) => s.confidence !== "low" && s.adId.startsWith("meta:") && !analysed.has(s.adId))
-      .filter((s) => { const id = perf.ad(s.adId)?.projectId; return !id || !loadMetadata(id)?.scriptDe.trim(); })
-      .map((s) => s.adId);
-  };
-
   app.get("/api/autopilot", (_req, res) => {
     if (Date.now() - measuredAt > MEASURE_EVERY_MS) measure();
     const list = briefs.list();
@@ -90,8 +75,7 @@ export function registerAutopilotRoutes(app: express.Express, performance: Retur
     }
     res.json({
       setup: setup(), auto: autoOn(), llmConfigured: llmConfigured(), writing, writeError,
-      knows: { ...briefEvidence(perf, list).learnedFrom, toHear: Math.min(LEARN_MAX, unheard().length), accounts: perf.accounts().length },
-      learn,
+      knows: { ...briefEvidence(perf, list).learnedFrom, accounts: perf.accounts().length },
       briefs: list.map((b) => ({
         ...b, checks: checkBrief(b), sources: b.sourceAdIds.map((id) => names.get(id) ?? id),
         videos: briefVideos(b, { project: loadMetadata, jobs, ads }),
@@ -144,16 +128,15 @@ export function registerAutopilotRoutes(app: express.Express, performance: Retur
 
   app.post("/api/autopilot/briefs/:id/approve", (req, res) => {
     if (writing?.what === "rewrite") { res.status(409).json({ error: "This brief is being rewritten" }); return; }
-    const body = { content: req.body?.content as unknown, by: String(req.body?.by ?? ""), presenterId: String(req.body?.presenterId ?? ""),
-      format: req.body?.format === "voiceover" ? "voiceover" as const : "presenter" as const };
-    const avatar = body.format === "presenter" ? cachedAvatars().find((a) => a.avatar_id === body.presenterId) : undefined;
-    if (body.format === "presenter" && !avatar) { res.status(400).json({ error: "Choose a presenter first" }); return; }
-    if (avatar && !avatarAllowed(avatar.avatar_id, avatar.ownership)) { res.status(400).json({ error: "This presenter is not on the approved shortlist" }); return; }
-    const presenter = avatar ? { id: avatar.avatar_id, name: avatar.avatar_name, image: avatar.preview_image_url, gender: avatar.gender, ownership: avatar.ownership } : null;
-    const brief = approveBrief({ briefs, agent, saveProject: saveMetadata }, req.params.id, { content: body.content, by: body.by, format: body.format, presenter });
+    const body = { content: req.body?.content as unknown, by: String(req.body?.by ?? ""), presenterId: String(req.body?.presenterId ?? "") };
+    const avatar = cachedAvatars().find((a) => a.avatar_id === body.presenterId);
+    if (!avatar) { res.status(400).json({ error: "Choose a presenter first" }); return; }
+    if (!avatarAllowed(avatar.avatar_id, avatar.ownership)) { res.status(400).json({ error: "This presenter is not on the approved shortlist" }); return; }
+    const presenter = { id: avatar.avatar_id, name: avatar.avatar_name, image: avatar.preview_image_url, gender: avatar.gender, ownership: avatar.ownership };
+    const brief = approveBrief({ briefs, agent, saveProject: saveMetadata }, req.params.id, { content: body.content, by: body.by, presenter });
     // The next brief starts with the same choice.
     const current = setup();
-    if (current) perf.setSetting("autopilotSetup", JSON.stringify({ ...current, format: body.format, presenter: presenter ?? current.presenter }));
+    if (current) perf.setSetting("autopilotSetup", JSON.stringify({ ...current, presenter }));
     opts.startWorker();
     res.json({ ok: true, projectIds: brief.projectIds });
   });
@@ -162,43 +145,6 @@ export function registerAutopilotRoutes(app: express.Express, performance: Retur
     const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
     briefs.save({ ...waiting(req.params.id), status: "skipped", skippedReason: reason || undefined });
     res.json({ ok: true });
-  });
-
-  /** Downloads the best-known ads from Meta, writes down what is said in them (paid), and analyses them. */
-  app.post("/api/autopilot/learn", (_req, res) => {
-    if (learn.running) { res.status(409).json({ error: "Already listening to your ads" }); return; }
-    if (!process.env.ELEVENLABS_API_KEY?.trim()) { res.status(409).json({ error: "No ElevenLabs key is configured on this server" }); return; }
-    const ids = unheard().slice(0, LEARN_MAX);
-    if (!ids.length) { res.status(409).json({ error: "There are no ads left to learn from" }); return; }
-    Object.assign(learn, { running: true, total: ids.length, done: 0, failed: [], error: null });
-    void (async () => {
-      const heard: string[] = [];
-      ensureDir(CREATIVES_DIR);
-      for (const adId of ids) {
-        const video = path.join(CREATIVES_DIR, `${stem(adId)}.mp4`), transcript = path.join(CREATIVES_DIR, `${stem(adId)}.txt`);
-        try {
-          if (!fs.existsSync(transcript)) {
-            if (!fs.existsSync(video)) {
-              const { url } = await performance.metaVideo(adId);
-              if (!url) throw new Error("Meta gave no video for this ad");
-              await downloadMetaVideo(url, `${video}.part`);
-              fs.renameSync(`${video}.part`, video);
-            }
-            fs.writeFileSync(transcript, `${(await transcribeVideo(video)).text}\n`);
-          }
-          heard.push(adId);
-        } catch (err) {
-          fs.rmSync(`${video}.part`, { force: true });
-          learn.error = err instanceof Error ? err.message : String(err);
-          learn.failed.push(perf.ad(adId)?.name ?? adId);
-        }
-        learn.done++;
-      }
-      if (heard.length) await performance.analyse(heard);
-      // The words and the cuts are known now; the videos themselves can be fetched again.
-      for (const adId of heard) if (perf.teardown(adId)?.status === "done") fs.rmSync(path.join(CREATIVES_DIR, `${stem(adId)}.mp4`), { force: true });
-    })().catch((err) => { learn.error = err instanceof Error ? err.message : String(err); }).finally(() => { learn.running = false; });
-    res.status(202).json({ ok: true });
   });
 
   return { close: () => { briefs.close(); agent.close(); perf.close(); } };

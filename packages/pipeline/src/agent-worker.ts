@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { adDir, DEFAULT_MUSIC, finalVideoFile, isVoiceoverFormat, ProjectMetadata, REPO_ROOT } from "@ai-ads/core";
+import { adDir, DEFAULT_MUSIC, finalVideoFile, ProjectMetadata, REPO_ROOT } from "@ai-ads/core";
 import { AgentStore, MAX_ATTEMPTS, type AgentJob } from "./agent-store.js";
 import { PerformanceStore, loadKbForPrompt } from "@ai-ads/performance";
 import { planAgentResponse } from "./agent-script.js";
-import { loadMetadata, runProduce, saveMetadata } from "./produce.js";
+import { loadMetadata, saveMetadata } from "./produce.js";
 import { runLocalPreview } from "./local-preview.js";
 import { runAvatarPreview } from "./avatar-preview.js";
 import { checkVideoQuality } from "./video-quality.js";
@@ -99,9 +99,6 @@ async function execute(job: AgentJob) {
       await runAvatarPreview(job.projectId, (stage, detail) => {
         job.stage = stage; checkpoint(job, detail ?? (stage === "render" ? "Avatar checkpoint saved; rendering B-roll, captions and music" : "Preparing the HeyGen presenter"));
       });
-    } else if (isVoiceoverFormat(meta)) {
-      // "B-roll + voiceover" projects: ElevenLabs over B-roll the whole way; a saved narration of this script is reused.
-      await runProduce(meta, { skipHeygen: false, elevenLabs: true, renderer: "ffmpeg", semanticBroll: true, factory: false, shuffleBroll: false });
     } else await runLocalPreview(job.projectId, undefined, stage => {
       job.stage = stage; checkpoint(job, stage === "render" ? "Narration checkpoint saved; rendering B-roll, captions and music" : "Preparing local narration source");
     });

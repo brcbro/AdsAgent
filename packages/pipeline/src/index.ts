@@ -20,7 +20,7 @@ export { checkOverlays, drawOverlay } from "./overlay-image.js";
 export { brandLogoFile, loadBrand, removeLogo, saveBrand, saveLogo } from "./brand.js";
 export { CLIP_ID, addClip, clipsDir, joinPieces, originalFile, pieceFile, sourceWords, suggestHookEnd } from "./sequence.js";
 export { importedBeats, sceneTimes, shotsFromScenes } from "./import-video.js";
-export { MAX_IMPORT_MS, downloadMetaVideo, importVideo, importedWords, transcribeImport, transcribeVideo } from "./import-video.js";
+export { MAX_IMPORT_MS, downloadMetaVideo, importVideo, importedWords } from "./import-video.js";
 export { correctedCaptions } from "./caption-text.js";
 export { editedBeats } from "./edited-cuts.js";
 export { assertScriptCompliant } from "./compliance.js";

@@ -199,7 +199,7 @@ export class AgentStore {
    * Queues finished projects (script and settings already approved) for production, all or none. They share one chat that
    * starts archived: these jobs are followed on the Autopilot page, not in the chat list.
    */
-  enqueueProjects(title: string, items: Array<{ projectId: string; title: string; scriptDe: string; targetSeconds: number; avatarId?: string; avatarName?: string; rationale?: string; usedPatternIds?: string[] }>): AgentJob[] {
+  enqueueProjects(title: string, items: Array<{ projectId: string; title: string; scriptDe: string; targetSeconds: number; avatarId: string; avatarName?: string; rationale?: string; usedPatternIds?: string[] }>): AgentJob[] {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const base = Date.now();
@@ -211,9 +211,9 @@ export class AgentStore {
         // The queue runs in order of creation, so each job is a moment later than the one before.
         const at = new Date(base + i).toISOString();
         const job: AgentJob = { id: `job_${randomUUID().replace(/-/g, "")}`, projectId: item.projectId, sessionId: session.id, brief: title, title: item.title, targetSeconds: item.targetSeconds,
-          autoProduce: true, productionMode: item.avatarId ? "heygen" : "local", avatarId: item.avatarId, avatarName: item.avatarName, scriptDe: item.scriptDe, hasProject: true,
+          autoProduce: true, productionMode: "heygen", avatarId: item.avatarId, avatarName: item.avatarName, scriptDe: item.scriptDe, hasProject: true,
           rationale: item.rationale, usedPatternIds: item.usedPatternIds?.length ? item.usedPatternIds : undefined,
-          status: "queued", stage: item.avatarId ? "avatar" : "voice", createdAt: at, updatedAt: at, attempts: 0, events: [{ at, text: "Approved brief queued for production" }] };
+          status: "queued", stage: "avatar", createdAt: at, updatedAt: at, attempts: 0, events: [{ at, text: "Approved brief queued for production" }] };
         this.db.prepare("INSERT INTO jobs(id,status,created,doc) VALUES(?,?,?,?)").run(job.id, job.status, at, JSON.stringify(job));
         return job;
       });

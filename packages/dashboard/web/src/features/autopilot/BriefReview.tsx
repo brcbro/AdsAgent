@@ -7,7 +7,7 @@ import type { AutopilotBrief, AutopilotSetup, BriefContent, HookCheck } from "@/
 import { Button, IconButton } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/dialog";
 import { Badge, Input, KeyValue, Label, Spinner, Textarea } from "@/components/ui/primitives";
-import { FormatChoice } from "./SetupForm";
+import { PresenterChoice } from "./SetupForm";
 
 const MAX_HOOKS = 5;
 const letter = (i: number) => String.fromCharCode(65 + i);
@@ -19,7 +19,7 @@ export function BriefReview({ brief, setup, rewriting, onDone, className }: { br
   const confirm = useConfirm();
   const [content, setContent] = useState(() => contentOf(brief));
   const [checks, setChecks] = useState<HookCheck[]>(brief.checks);
-  const [who, setWho] = useState({ format: brief.format, presenter: brief.presenter ?? setup.presenter });
+  const [presenter, setPresenter] = useState(brief.presenter ?? setup.presenter);
   const [by, setBy] = useState(() => localStorage.getItem("reviewerName") ?? "");
   const [ask, setAsk] = useState<"rewrite" | "skip" | null>(null);
   const [note, setNote] = useState("");
@@ -43,7 +43,7 @@ export function BriefReview({ brief, setup, rewriting, onDone, className }: { br
   const warnings = findings.filter((f) => f.severity === "warn");
   const empty = content.hooks.some((h) => !h.text.trim()) || !content.bodyDe.trim() || !content.ctaDe.trim();
   const n = content.hooks.length;
-  const why = empty ? "Fill in every hook and text" : blocked.length ? "Change the blocked claims first" : who.format === "presenter" && !who.presenter ? "Choose a presenter" : !by.trim() ? "Enter your name" : null;
+  const why = empty ? "Fill in every hook and text" : blocked.length ? "Change the blocked claims first" : !presenter ? "Choose a presenter" : !by.trim() ? "Enter your name" : null;
 
   async function run(action: () => Promise<unknown>, failed: string) {
     setBusy(true);
@@ -51,15 +51,13 @@ export function BriefReview({ brief, setup, rewriting, onDone, className }: { br
   }
 
   async function approve() {
-    const voice = who.format === "voiceover";
     if (!await confirm({
       title: `Make ${n} video${n === 1 ? "" : "s"} from this brief?`, confirmLabel: `Make ${n} video${n === 1 ? "" : "s"}`,
-      description: voice ? `${n} voice recording${n === 1 ? "" : "s"} of about ${checks[0]?.seconds ?? setup.seconds} seconds will use ElevenLabs credits. They are made one after another; you can close this page.`
-        : `${who.presenter?.name ?? "The presenter"} will record ${n} video${n === 1 ? "" : "s"} of about ${checks[0]?.seconds ?? setup.seconds} seconds each. This uses HeyGen credits for all ${n}. They are made one after another; you can close this page.`,
+      description: `${presenter?.name ?? "The presenter"} will record ${n} video${n === 1 ? "" : "s"} of about ${checks[0]?.seconds ?? setup.seconds} seconds each. This uses HeyGen credits for all ${n}. They are made one after another; you can close this page.`,
     })) return;
     localStorage.setItem("reviewerName", by.trim());
     await run(async () => {
-      await api.autopilotApprove(brief.id, { content, by: by.trim(), format: who.format, presenterId: who.presenter?.id });
+      await api.autopilotApprove(brief.id, { content, by: by.trim(), presenterId: presenter!.id });
       toast.success("Approved. The videos are being made.");
     }, "Couldn't approve the brief");
   }
@@ -133,7 +131,7 @@ export function BriefReview({ brief, setup, rewriting, onDone, className }: { br
             { label: "Promise", value: <Wrap>{content.promise}</Wrap> }, { label: "Footage", value: <Wrap>{content.visualDirection.join(", ")}</Wrap> },
           ]} /></div>
         </details>
-        <FormatChoice format={who.format} presenter={who.presenter} onChange={(patch) => setWho((w) => ({ ...w, ...patch }))} />
+        <PresenterChoice presenter={presenter} onChange={setPresenter} />
       </div>
 
       <div className="border-t border-line bg-bg/60 p-5">

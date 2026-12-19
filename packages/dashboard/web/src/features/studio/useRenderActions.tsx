@@ -17,8 +17,8 @@ export function hookCount(d: Pick<Project, "hookVariants"> | null | undefined): 
   return 1 + (d?.hookVariants ?? []).filter((h) => h.trim()).length;
 }
 
-/** Button copy for the project's format; "variants" names how many videos it makes. */
-export function actionCopy(action: RenderAction, voiceover: boolean, hooks = 1): ActionCopy {
+/** Button copy; "variants" names how many videos it makes. */
+export function actionCopy(action: RenderAction, hooks = 1): ActionCopy {
   if (action === "apply") {
     return { label: "Update video", short: "Update", description: "Puts your edits into the finished video. Usually under a minute, no credits." };
   }
@@ -26,12 +26,10 @@ export function actionCopy(action: RenderAction, voiceover: boolean, hooks = 1):
     return {
       label: `Create all ${hooks} hook videos`,
       short: "Hook variants",
-      description: `One video per hook — same body, different hook — rendered one after another (${hooks} × ${voiceover ? "ElevenLabs voiceover" : "HeyGen avatar video"}).`,
+      description: `One video per hook — same body, different hook — rendered one after another (${hooks} × HeyGen avatar video).`,
     };
   }
-  return voiceover
-    ? { label: "Create video", short: "Voiceover video", description: "ElevenLabs voice reads the script over B-roll the whole way; no presenter. Usually 1–2 min." }
-    : { label: "Create video", short: "Avatar video", description: "HeyGen presenter speaks the script in its own voice (ElevenLabs V4); B-roll follows the hook. Usually 2–5 min." };
+  return { label: "Create video", short: "Avatar video", description: "HeyGen presenter speaks the script in its own voice; B-roll follows the hook. Usually 2–5 min." };
 }
 
 /*
@@ -61,11 +59,10 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
     : project.imported ? "This is an imported video: there is no presenter or voice to create"
     : draft.busy ? "This project is rendering"
     : otherRender ? "Another video is rendering — wait for it to finish"
-    : !voiceover && !hasAvatar ? "Choose a presenter first"
+    : voiceover || !hasAvatar ? "Choose a presenter first"
     : !hasScript ? "Write the script first"
     : !d?.fullAvatar && !broll.length ? "Add B-roll clips to the library first"
-    : voiceover && services && !services.voice ? "ElevenLabs isn't configured — see Settings"
-    : !voiceover && services && !services.avatar ? "HeyGen isn't configured — see Settings"
+    : services && !services.avatar ? "HeyGen isn't configured — see Settings"
     : null;
   const reasons: Record<RenderAction, string | null> = {
     avatar: create,
@@ -75,7 +72,7 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
     apply: !project ? "Select a project"
       : draft.busy ? "This project is rendering"
       : otherRender ? "Another video is rendering — wait for it to finish"
-      : !project.hasSourceClip ? `Create the ${voiceover ? "voiceover" : "avatar"} video first — Update video reuses its voice and footage`
+      : !project.hasSourceClip ? "Create the avatar video first — Update video reuses its voice and footage"
       : !sourceFitsFormat && !voiceover ? "The saved source has no presenter — create an avatar video first"
       : null,
   };
@@ -84,7 +81,7 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
   const record = needsNewRecording(project, d);
   const primary: RenderAction = project?.hasSourceClip && !reasons.apply && !record ? "apply" : "avatar";
   const copy = (action: RenderAction): ActionCopy => {
-    const text = actionCopy(action, voiceover, hooks);
+    const text = actionCopy(action, hooks);
     return action === "avatar" && project?.hasSourceClip ? { ...text, label: "Record again" } : text;
   };
 
@@ -96,7 +93,7 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
         title: "Remove the presenter?",
         confirmLabel: "Remove presenter",
         tone: "danger",
-        description: "The current video shows a presenter. The format is now \"B-roll + voiceover\", so this render replaces the presenter with B-roll and keeps the voice. The current video stays under Versions if it was saved there.",
+        description: "The current video shows a presenter. It is now set to voice only, so this render replaces the presenter with B-roll and keeps the voice. The current video stays under Versions if it was saved there.",
       });
     }
     // Several paid renders at once are always confirmed, whatever the preference.
@@ -106,9 +103,7 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
         confirmLabel: `Create ${hooks} videos`,
         description: (
           <>This makes <strong className="font-semibold text-fg">{hooks} videos</strong> — one per hook, same body — and renders them one after another.{" "}
-            {voiceover
-              ? <><strong className="font-semibold text-fg">This uses ElevenLabs credits for {hooks} voiceovers.</strong> Usually 1–2 minutes each.</>
-              : <><strong className="font-semibold text-fg">This uses paid HeyGen credits for {hooks} avatar videos.</strong> Usually 2–5 minutes each.</>}
+            <strong className="font-semibold text-fg">This uses paid HeyGen credits for {hooks} avatar videos.</strong> Usually 2–5 minutes each.
             {" "}The variants appear in the project list as "{d?.title} · Hook B" and so on.</>
         ),
       });
@@ -116,18 +111,11 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
     if (!prefs.confirmSpend && !d?.edit && !d?.captionText) return true;
     const cutsNote = d?.edit ? "You edited the cuts by hand. They are kept only if the new voice has the same length; otherwise they are planned again. " : null;
     const captionNote = d?.captionText ? "Your caption corrections belong to the current voice and are dropped when the voice changes. " : null;
-    if (voiceover) {
-      return confirm({
-        title: "Create voiceover video?",
-        confirmLabel: "Create voiceover video",
-        description: <>{cutsNote}{captionNote}ElevenLabs reads your script over B-roll; there is no presenter. <strong className="font-semibold text-fg">This uses ElevenLabs credits</strong> unless the same script was voiced before. Usually 1–2 minutes.</>,
-      });
-    }
     return confirm({
       title: "Create avatar video?",
       confirmLabel: "Create avatar video",
       description: (
-        <>{cutsNote}{captionNote}HeyGen generates the presenter and the audio, speaking your script in <strong className="font-semibold text-fg">{d?.avatar?.voiceName ? `the voice ${d.avatar.voiceName}` : "the avatar's own voice"}</strong> with ElevenLabs V4. <strong className="font-semibold text-fg">This uses paid HeyGen credits.</strong> Rendering usually takes 2–5 minutes.</>
+        <>{cutsNote}{captionNote}HeyGen generates the presenter and the audio, speaking your script in <strong className="font-semibold text-fg">{d?.avatar?.voiceName ? `the voice ${d.avatar.voiceName}` : "the avatar's own voice"}</strong>. <strong className="font-semibold text-fg">This uses paid HeyGen credits.</strong> Rendering usually takes 2–5 minutes.</>
       ),
     });
   }
@@ -157,7 +145,7 @@ export function useRenderActions(project: Project | undefined, draft: DraftApi) 
       toast.success(action === "apply" ? "Applying edits" : action === "variants" ? `${hooks} hook variants started` : `${copy("avatar").short} started`, {
         description: action === "apply" ? "Reusing the saved voice and footage."
           : action === "variants" ? "They render one after another and appear in the project list."
-          : `Usually takes ${voiceover ? "1–2" : "2–5"} minutes. You can keep working on other projects.`,
+          : "Usually takes 2–5 minutes. You can keep working on other projects.",
       });
       void client.invalidateQueries({ queryKey: keys.renderStatus });
       void client.invalidateQueries({ queryKey: keys.projects });

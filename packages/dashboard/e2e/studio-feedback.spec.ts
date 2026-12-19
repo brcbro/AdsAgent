@@ -43,24 +43,18 @@ test("creative strategy is saved with the project and steers B-roll categories",
   });
 });
 
-test("B-roll + voiceover needs no presenter and renders through the normal send route", async ({ page }) => {
+test("an older voice-only video still opens, and asks for a presenter before it can be recorded again", async ({ page }) => {
+  Object.assign(api.data.projects.find((p) => p.id === "proj_draft")!, { videoFormat: "broll_voiceover" });
   await page.goto("/studio/proj_draft");
+  await expect(page.getByRole("button", { name: "Create video", exact: true })).toBeDisabled();
   await page.getByRole("tab", { name: "Presenter" }).click();
-  await page.getByRole("radio", { name: /^Voice only/ }).click();
-  await expect(page.getByText("Voice only, no presenter")).toBeVisible();
-  const create = page.getByRole("button", { name: "Create video", exact: true });
-  await expect(create).toBeEnabled();
-  await create.click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("ElevenLabs");
-  await dialog.getByRole("button", { name: "Create voiceover video" }).click();
-  await expect.poll(() => api.calls.find((c) => c.path === "/api/projects/proj_draft/send")?.body).toMatchObject({ videoFormat: "broll_voiceover" });
+  await expect(page.getByText("This older video has a voice only.")).toBeVisible();
+  await expect(page.getByText(/ElevenLabs|^Voice only$/)).toHaveCount(0);
 });
 
 test("several hooks for one script: one video per hook, confirmed with the number of paid renders", async ({ page }) => {
+  Object.assign(api.data.projects.find((p) => p.id === "proj_draft")!, { avatar: { heygenAvatarId: "presenter_1", name: "Anna Office" } });
   await page.goto("/studio/proj_draft");
-  await page.getByRole("tab", { name: "Presenter" }).click();
-  await page.getByRole("radio", { name: /^Voice only/ }).click();
   await page.getByRole("tab", { name: "Script" }).click();
   await page.getByLabel("German script").fill("Kennst du das? Drei Regeln schützen dein Konto. Melde dich heute an.");
   // One hook: no variants yet.
@@ -73,7 +67,7 @@ test("several hooks for one script: one video per hook, confirmed with the numbe
   await page.getByRole("button", { name: "Create all 3 hook videos" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("3 videos");
-  await expect(dialog).toContainText("ElevenLabs credits for 3 voiceovers");
+  await expect(dialog).toContainText("HeyGen credits for 3 avatar videos");
   await dialog.getByRole("button", { name: "Create 3 videos" }).click();
   await expect.poll(() => api.calls.find((c) => c.path === "/api/projects/proj_draft/variants")?.body).toMatchObject({
     scriptDe: "Kennst du das? Drei Regeln schützen dein Konto. Melde dich heute an.",

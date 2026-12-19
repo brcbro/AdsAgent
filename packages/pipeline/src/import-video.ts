@@ -136,53 +136,6 @@ export function importedBeats(id: string, durationMs: number): Beat[] {
   return [{ startMs: 0, endMs: durationMs, kind: "talking_head" }];
 }
 
-type ScribeWord = { text?: string; start?: number | null; end?: number | null; type?: string };
-
-/** ElevenLabs' transcript as caption words: spaces and sounds ("[music]") are left out, times kept in order. */
-export function wordsFromScribe(words: ScribeWord[] | undefined, durationMs: number): WordTimestamp[] {
-  let last = 0;
-  return (words ?? []).flatMap((w) => {
-    const word = w.text?.trim();
-    if (!word || (w.type && w.type !== "word") || typeof w.start !== "number" || typeof w.end !== "number") return [];
-    const startMs = Math.min(durationMs, Math.max(last, Math.round(w.start * 1000)));
-    const endMs = Math.min(durationMs, Math.max(startMs, Math.round(w.end * 1000)));
-    last = endMs;
-    return endMs > startMs ? [{ word, startMs, endMs }] : [];
-  });
-}
-
-/** What is said in a video (ElevenLabs speech to text, paid). */
-export async function transcribeVideo(file: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; words: WordTimestamp[] }> {
-  const audio = `${file}.transcribe-${process.pid}.mp3`;
-  const durationMs = await probeMediaDurationMs(file);
-  try {
-    await runMedia(resolveFfmpegBin(), ["-v", "error", "-y", "-i", file, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", audio], { timeoutMs: ffmpegTimeoutMs(durationMs) });
-    const form = new FormData();
-    form.set("model_id", config.elevenLabsTranscribeModel());
-    form.set("language_code", config.elevenLabsLanguage());
-    form.set("timestamps_granularity", "word");
-    form.set("tag_audio_events", "false");
-    form.set("file", new Blob([fs.readFileSync(audio)], { type: "audio/mpeg" }), "audio.mp3");
-    const res = await fetchImpl("https://api.elevenlabs.io/v1/speech-to-text", {
-      method: "POST", headers: { "xi-api-key": config.elevenLabsApiKey() }, body: form, signal: AbortSignal.timeout(300_000),
-    });
-    if (!res.ok) throw new Error(`ElevenLabs could not transcribe the video: ${res.status} ${(await res.text()).slice(0, 300)}`);
-    const data = await res.json() as { text?: string; words?: ScribeWord[] };
-    const words = wordsFromScribe(data.words, durationMs);
-    if (!words.length) throw userError("No speech was found in this video.");
-    return { text: data.text?.trim() || words.map((w) => w.word).join(" "), words };
-  } finally { fs.rmSync(audio, { force: true }); }
-}
-
-/** Listens to an imported video and stores its words for captions. */
-export async function transcribeImport(meta: ProjectMetadata, fetchImpl: typeof fetch = fetch): Promise<WordTimestamp[]> {
-  if (!meta.imported) throw userError("Only imported videos are transcribed");
-  const { text, words } = await transcribeVideo(path.join(adDir(meta.id), "main.mp4"), fetchImpl);
-  // A video joined from pieces keeps these words for the join; the original's own words stay as they were.
-  if (!storeJoinedWords(meta.id, words)) fs.writeFileSync(transcriptFile(meta.id), JSON.stringify({ text, words }, null, 2));
-  return words;
-}
-
 /** Meta serves ad videos from its own CDN; anything else is refused. */
 export function isMetaVideoUrl(value: string): boolean {
   try {

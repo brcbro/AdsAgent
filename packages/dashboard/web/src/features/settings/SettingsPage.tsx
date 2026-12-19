@@ -37,8 +37,7 @@ export default function SettingsPage() {
           {config.isPending ? <Skeleton className="h-28" /> : (
             <ul className="divide-y divide-line rounded-lg border border-line">
               <Service name="Script writing" detail={`${c?.llmProvider === "openrouter" ? "OpenRouter" : "Anthropic"} · ${c?.scriptModel ?? "—"}`} ok={c?.services?.scripts} />
-              <Service name="German voice" detail={`ElevenLabs · ${c?.voiceModel ?? "—"} · ${c?.voiceLanguage ?? "—"}`} ok={c?.services?.voice} />
-              <Service name="Avatar video" detail="HeyGen" ok={c?.services?.avatar} />
+              <Service name="Presenter and voice" detail="HeyGen" ok={c?.services?.avatar} />
             </ul>
           )}
           <Button variant="secondary" loading={refreshing} disabled={!c?.services?.avatar} onClick={async () => {

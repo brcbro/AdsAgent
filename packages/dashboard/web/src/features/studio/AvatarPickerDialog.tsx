@@ -91,7 +91,7 @@ export function AvatarPickerDialog({ open, onOpenChange }: { open: boolean; onOp
         voiceName: voice.name,
       };
       // Avatar videos: presenter for the hook, B-roll for the body.
-      draft.update({ avatar, avatarUntil: "hook", fullAvatar: false });
+      draft.update({ avatar, videoFormat: "avatar_broll", avatarUntil: "hook", fullAvatar: false });
       setPrefs((p) => ({ recentAvatars: [selection, ...p.recentAvatars.filter((a) => a.id !== selection.id)].slice(0, 12) }));
     }
     onOpenChange(false);
