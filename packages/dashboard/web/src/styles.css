@@ -36,6 +36,10 @@
   /* Video stays on a dark stage in every theme so captions are judged against real footage. */
   --stage: #0b0b0f;
   --stage-raised: #18181d;
+  /* Chart series, checked for colour-blind separation in this order; text never wears them. */
+  --viz-1: #4f46e5;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
   color-scheme: light;
 }
 
@@ -68,6 +72,9 @@
   --inverse-fg: #18181b;
   --stage: #050507;
   --stage-raised: #141418;
+  --viz-1: #7c80f5;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
   color-scheme: dark;
 }
 
@@ -101,6 +108,9 @@
   --color-danger-subtle: var(--danger-subtle);
   --color-info: var(--info);
   --color-info-subtle: var(--info-subtle);
+  --color-viz-1: var(--viz-1);
+  --color-viz-2: var(--viz-2);
+  --color-viz-3: var(--viz-3);
   --color-stage: var(--stage);
   --color-stage-raised: var(--stage-raised);
 

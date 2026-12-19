@@ -1,3 +1,4 @@
+import type { Goal } from "./metrics.js";
 import type { AdScore, AdWindowTotals, PlatformAd } from "./types.js";
 
 /*
@@ -14,7 +15,10 @@ export interface ScoreSnapshot {
   ads: SnapshotAd[];
   /** Raw 30-day totals over every ad (not the shrunk per-ad CPA). */
   spend: number;
+  /** Results: leads or purchases, see `goal`. */
   conversions: number;
+  /** What `conversions` counts; absent in snapshots from before leads were scored. */
+  goal?: Goal | "mixed";
 }
 export interface ScoreHistory { current: ScoreSnapshot; previous?: ScoreSnapshot }
 
@@ -30,14 +34,18 @@ export interface ChangeSummary {
   newLosers: AdRef[];
   spend?: { before: number; after: number };
   cpa?: { before: number; after: number };
+  /** What `cpa` is the cost of. */
+  goal?: Goal;
 }
 
 export function snapshotScores(scores: AdScore[], totals: AdWindowTotals[], until: string, at: string): ScoreSnapshot {
+  const goalOf = new Map(scores.map((s) => [s.adId, s.goal ?? "purchases"]));
+  const goals = new Set(goalOf.values());
   return {
-    until, at,
+    until, at, goal: goals.size > 1 ? "mixed" : [...goals][0],
     ads: scores.map((s) => ({ adId: s.adId, isWinner: s.isWinner, isLoser: s.isLoser, isFatigued: s.isFatigued, low: s.confidence === "low" })),
     spend: totals.reduce((a, t) => a + t.spend, 0),
-    conversions: totals.reduce((a, t) => a + (t.conversions ?? 0), 0),
+    conversions: totals.reduce((a, t) => a + ((goalOf.get(t.adId) === "leads" ? t.leads : t.conversions) ?? 0), 0),
   };
 }
 
@@ -57,7 +65,10 @@ export function changesSince(history: ScoreHistory | undefined, ads: PlatformAd[
   const flipped = (flag: "isWinner" | "isLoser" | "isFatigued") => after.ads.filter((a) => a[flag] && !prev.get(a.adId)?.[flag]).map((a) => ref(a.adId));
   const now = new Map(after.ads.map((a) => [a.adId, a]));
   const cpa = (s: ScoreSnapshot) => (s.conversions > 0 ? s.spend / s.conversions : undefined);
-  const cpaBefore = cpa(before), cpaAfter = cpa(after);
+  const goal = after.goal ?? "purchases";
+  // A cost per purchase and a cost per lead are different numbers, not a change.
+  const comparable = goal !== "mixed" && (before.goal ?? "purchases") === goal;
+  const cpaBefore = comparable ? cpa(before) : undefined, cpaAfter = cpa(after);
   return {
     ready: true, since: before.until, until: after.until,
     newWinners: flipped("isWinner"),
@@ -66,5 +77,6 @@ export function changesSince(history: ScoreHistory | undefined, ads: PlatformAd[
     newLosers: flipped("isLoser"),
     spend: { before: before.spend, after: after.spend },
     cpa: cpaBefore !== undefined && cpaAfter !== undefined ? { before: cpaBefore, after: cpaAfter } : undefined,
+    goal: goal === "mixed" ? undefined : goal,
   };
 }

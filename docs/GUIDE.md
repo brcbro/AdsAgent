@@ -96,8 +96,10 @@ flowchart TB
 | Package | `packages/performance/` | Adapters, store, scoring, teardowns, patterns, suggestions |
 | Connections | `packages/performance/src/connections.ts` | Meta tokens and the accounts each may read |
 | Sync | `packages/performance/src/sync.ts` | CSV inbox + every connected platform, then one rescore |
-| Routes | `packages/dashboard/src/routes/performance.ts` | `/api/performance/*`; nightly scheduler |
-| UI | `packages/dashboard/web/src/features/performance/` | Performance page |
+| Audience and copy | `packages/performance/src/insights.ts` | After each sync: age, placement, device, country and hour per ad, ad text, play curve, pictures (kept in `data/performance/thumbs/`) |
+| Reports | `packages/performance/src/report.ts`, `metrics.ts`, `creative-name.ts` | One date range and the one before it, per day and per ad; hook variants grouped by ad name |
+| Routes | `packages/dashboard/src/routes/performance.ts`, `performance-report.ts` | `/api/performance/*`; nightly scheduler; the dashboard's reports |
+| UI | `packages/dashboard/web/src/features/performance/` | Performance pages: Overview, Ads (and one page per ad), Hooks & ideas, Audience, Learn, Sources |
 
 All tables live in the same `data/agent-queue/agent.sqlite` as the queue, so the worker can read the Winning Patterns KB without another connection.
 
@@ -142,7 +144,7 @@ flowchart TB
 
 A connection is one access token and the ad accounts it may read. Add as many as there are businesses or clients.
 
-1. Performance → Meta Ads → **Manage connections** → **Add connection**.
+1. Performance → Sources → Meta Ads → **Manage connections** → **Add connection**.
 2. Name it, paste a system-user token with `ads_read`, list the account ids (with or without `act_`).
 3. **Test** lists the accounts the token can actually see. **Add connection** saves it.
 4. **Sync now** pulls it immediately; the nightly sync includes it from then on.
@@ -174,10 +176,13 @@ video/final/<id>.mp4             always the latest finished render
 |-------------|----|
 | Make a video | Agent Studio → type the brief → review the script → Approve & produce → Approve the video |
 | Re-edit without new voice | Studio → change B-roll, captions or music → render (no HeyGen call) |
-| Connect a Meta client | Performance → Meta Ads → Manage connections → Add connection → Test → Sync now |
-| See what is winning | Performance → Leaderboard (filter Winners, Fatigued, Linked) |
+| Connect a Meta client | Performance → Sources → Meta Ads → Manage connections → Add connection → Test → Sync now |
+| See what is winning | Performance → Overview, or Ads (filter Winners, Fatigued, Made here) |
+| Learn why one ad works | Performance → Ads → click the ad |
+| Find the best opening of an idea | Performance → Hooks & ideas |
+| See who buys and where | Performance → Audience |
 | Make the next ad learn from it | Nothing; the KB is in the next script prompt automatically. Check the rationale in the review panel. |
-| Get fresh angles | Performance → Briefings → Generate |
+| Get fresh angles | Performance → Learn → Briefings → Generate |
 | Run everything headless | `pnpm dashboard` keeps the worker, nightly sync and B-roll classifier running |
 
 Commands and settings: [AGENT.md](./AGENT.md). Plain-language pipeline overview: [Simple-Overview.md](./Simple-Overview.md).

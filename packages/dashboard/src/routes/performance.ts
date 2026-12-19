@@ -14,6 +14,7 @@ import { askPerformance } from "../../../pipeline/src/performance-ask.js";
 import { asyncHandler, rejectCrossSite } from "../http.js";
 import { llmConfigured, teardownDeps } from "../teardown-deps.js";
 import type { MetaVideoLookup } from "./imports.js";
+import { registerPerformanceReportRoutes } from "./performance-report.js";
 import { PROJECT_ID } from "./projects.js";
 
 export interface LeaderboardRow extends AdScore {
@@ -64,6 +65,7 @@ export function registerPerformanceRoutes(app: express.Express): {
   analyse: (adIds: string[]) => Promise<TeardownReport>;
 } {
   const store = new PerformanceStore();
+  const reports = registerPerformanceReportRoutes(app, store);
   // Meta connections are read on every sync, so one added in the dashboard is picked up without a restart.
   const connections = () => metaConnections(store);
   const googleConfig = googleConfigFromEnv();
@@ -85,6 +87,8 @@ export function registerPerformanceRoutes(app: express.Express): {
     if (current) return current;
     current = syncAll(store, { adapters: metaAdapters(store), google }).then((r) => {
       lastReport = r;
+      // Audience slices, ad copy and pictures take another dozen Meta calls; the page shows the numbers meanwhile.
+      void reports.refreshInsights();
       // Teardowns spend LLM credits, so they run after the sync response and only when a provider key exists.
       const analysed = store.setting("teardownAuto", "1") === "1" && llmConfigured() ? runTeardown().catch(() => {}) : Promise.resolve();
       void analysed.then(() => { for (const listener of syncedListeners) listener(); }).catch((err) => console.error("[performance] after sync:", err));

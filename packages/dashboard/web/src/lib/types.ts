@@ -395,6 +395,8 @@ export interface PlatformAd {
 export interface LeaderboardRow {
   adId: string; windowDays: number; impressions: number; spend: number;
   hookRate?: number; holdRate?: number; ctr?: number; cpc?: number; cpa?: number; roas?: number; completionRate?: number;
+  /** What `cpa` is the cost of; absent means purchases. */
+  goal?: "leads" | "purchases";
   score: number; percentile: number; isWinner: boolean; isLoser: boolean; isFatigued: boolean; confidence: "low" | "medium" | "high"; computedAt: string;
   ad: PlatformAd; projectTitle?: string; diagnosis?: AdDiagnosis;
 }
@@ -414,7 +416,7 @@ export interface ChangeSummary {
   ready: boolean; since?: string; until?: string;
   newWinners: Array<{ adId: string; name: string }>; lostWinners: Array<{ adId: string; name: string }>;
   newlyFatigued: Array<{ adId: string; name: string }>; newLosers: Array<{ adId: string; name: string }>;
-  spend?: { before: number; after: number }; cpa?: { before: number; after: number };
+  spend?: { before: number; after: number }; cpa?: { before: number; after: number }; goal?: "leads" | "purchases";
 }
 export interface AskAnswer { answer: string; citedAdIds: string[]; followUp: { adId: string; fix: Exclude<DiagnosisFix, "wait">; label: string } | null }
 export type FunnelStage = "hook" | "hold" | "ctr" | "cpa";
@@ -424,7 +426,7 @@ export interface AdDiagnosis {
   verdict: "needs_data" | "no_baseline" | "fatigued" | "weak_hook" | "weak_hold" | "weak_ctr" | "weak_cpa" | "strong" | "on_par";
   fix: DiagnosisFix;
   stages: Array<{ stage: FunnelStage; value?: number; baseline?: number; ratio?: number; level: "strong" | "ok" | "weak" | "unknown" }>;
-  weakStage?: FunnelStage; strongStages: FunnelStage[]; summary: string; needs?: { impressions: number; spend: number };
+  goal?: "leads" | "purchases"; weakStage?: FunnelStage; strongStages: FunnelStage[]; summary: string; needs?: { impressions: number; spend: number };
 }
 export interface PlatformSummary {
   platform: AdPlatform; accounts: number; ads: number; eligible: number; winners: number; losers: number; fatigued: number; spend: number;

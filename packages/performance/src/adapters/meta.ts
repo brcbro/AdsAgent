@@ -1,3 +1,4 @@
+import type { AdDetail, BreakdownDim, BreakdownRow } from "../insights.js";
 import type { AdAccount, AdMetricsDaily, PlatformAd } from "../types.js";
 
 /*
@@ -35,6 +36,19 @@ export function metaConfigFromEnv(env: NodeJS.ProcessEnv = process.env): MetaCon
 }
 
 export const actId = (id: string) => (id.startsWith("act_") ? id : `act_${id}`);
+
+/** The Meta action type behind each engagement column. */
+export const ENGAGEMENT_ACTIONS = {
+  landingViews: "landing_page_view", reactions: "post_reaction", comments: "comment", shares: "post", saves: "onsite_conversion.post_save",
+} as const;
+
+const BREAKDOWN_FIELDS: Record<BreakdownDim, string[]> = {
+  age_gender: ["age", "gender"], placement: ["publisher_platform", "platform_position"], device: ["impression_device"],
+  country: ["country"], hour: ["hourly_stats_aggregated_by_advertiser_time_zone"],
+};
+/** Placements Meta can render an ad preview in. */
+export const PREVIEW_FORMATS = { reels: "INSTAGRAM_REELS", feed: "MOBILE_FEED_STANDARD", story: "INSTAGRAM_STORY" } as const;
+export type PreviewFormat = keyof typeof PREVIEW_FORMATS;
 
 type ActionList = Array<{ action_type: string; value: string }>;
 export interface MetaInsightRow {
@@ -88,6 +102,9 @@ export function mapInsightRow(row: MetaInsightRow, cfg: Pick<MetaConfig, "conver
     videoP75: actionTotal(row.video_p75_watched_actions), videoP100: actionTotal(row.video_p100_watched_actions),
     conversions: pickAction(row.actions, cfg.conversionActions), conversionValue: pickAction(row.action_values, cfg.conversionActions),
     leads: pickAction(row.actions, cfg.leadActions),
+    landingViews: pickAction(row.actions, [ENGAGEMENT_ACTIONS.landingViews]), reactions: pickAction(row.actions, [ENGAGEMENT_ACTIONS.reactions]),
+    comments: pickAction(row.actions, [ENGAGEMENT_ACTIONS.comments]), shares: pickAction(row.actions, [ENGAGEMENT_ACTIONS.shares]),
+    saves: pickAction(row.actions, [ENGAGEMENT_ACTIONS.saves]),
     raw: Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])),
   };
 }
@@ -121,6 +138,46 @@ export class MetaApiError extends Error {
   get rateLimited() { return [4, 17, 32, 613].includes(this.code ?? -1); }
 }
 
+const MAX_RETRIES = 3;
+
+const DETAIL_FIELDS = "created_time,preview_shareable_link,campaign{name,objective},adset{name,optimization_goal,targeting{age_min,age_max,geo_locations}},"
+  + "creative.thumbnail_width(480).thumbnail_height(480){title,body,call_to_action_type,thumbnail_url,object_story_spec,asset_feed_spec}";
+export interface MetaDetailRow {
+  created_time?: string; preview_shareable_link?: string; campaign?: { name?: string; objective?: string };
+  adset?: { name?: string; optimization_goal?: string; targeting?: { age_min?: number; age_max?: number; geo_locations?: { countries?: string[] } } };
+  creative?: {
+    title?: string; body?: string; call_to_action_type?: string; thumbnail_url?: string;
+    object_story_spec?: {
+      video_data?: { title?: string; message?: string; call_to_action?: { type?: string; value?: { link?: string } } };
+      link_data?: { name?: string; message?: string; link?: string };
+    };
+    asset_feed_spec?: { titles?: Array<{ text?: string }>; bodies?: Array<{ text?: string }>; call_to_action_types?: string[]; link_urls?: Array<{ website_url?: string }> };
+  };
+}
+interface MetaWatchRow {
+  ad_id: string; reach?: string; frequency?: string; video_avg_time_watched_actions?: ActionList; video_play_curve_actions?: Array<{ value?: number[] }>;
+}
+
+/** An ad's copy sits in one of three places, depending on how it was built. */
+export function mapDetailRow(adId: string, row: MetaDetailRow | undefined): AdDetail {
+  const c = row?.creative, video = c?.object_story_spec?.video_data, link = c?.object_story_spec?.link_data, feed = c?.asset_feed_spec;
+  const targeting = row?.adset?.targeting;
+  return {
+    adId, createdTime: row?.created_time, previewLink: row?.preview_shareable_link, campaignName: row?.campaign?.name, adsetName: row?.adset?.name, objective: row?.campaign?.objective, optimizationGoal: row?.adset?.optimization_goal,
+    ageMin: targeting?.age_min, ageMax: targeting?.age_max, countries: targeting?.geo_locations?.countries,
+    title: c?.title ?? video?.title ?? link?.name ?? feed?.titles?.[0]?.text, body: c?.body ?? video?.message ?? link?.message ?? feed?.bodies?.[0]?.text,
+    cta: c?.call_to_action_type ?? video?.call_to_action?.type ?? feed?.call_to_action_types?.[0],
+    landingUrl: video?.call_to_action?.value?.link ?? link?.link ?? feed?.link_urls?.[0]?.website_url, thumbnailUrl: c?.thumbnail_url,
+  };
+}
+function mapWatchRow(r: MetaWatchRow | undefined): Partial<AdDetail> {
+  const curve = r?.video_play_curve_actions?.[0]?.value;
+  return {
+    reach: num(r?.reach), frequency: num(r?.frequency), avgWatchS: actionTotal(r?.video_avg_time_watched_actions),
+    playCurve: Array.isArray(curve) && curve.some((v) => v > 0) ? curve : undefined,
+  };
+}
+
 export class MetaAdapter {
   readonly platform = "meta" as const;
   constructor(private readonly cfg: MetaConfig, private readonly fetchImpl: typeof fetch = fetch, private readonly sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) {}
@@ -140,7 +197,7 @@ export class MetaAdapter {
     try { body = JSON.parse(text); } catch { throw new MetaApiError(`Meta ${res.status}: ${text.slice(0, 200)}`, undefined, res.status); }
     if (!res.ok || body.error) {
       const err = new MetaApiError(`Meta API: ${body.error?.message ?? res.statusText} (code ${body.error?.code ?? res.status})`, body.error?.code, res.status);
-      if (err.rateLimited && attempt < 3) { await this.sleep(30_000 * (attempt + 1)); return this.get<T>(pathOrUrl, params, attempt + 1); }
+      if (err.rateLimited && attempt < MAX_RETRIES) { await this.sleep(30_000 * (attempt + 1)); return this.get<T>(pathOrUrl, params, attempt + 1); }
       throw err;
     }
     return body;
@@ -184,6 +241,57 @@ export class MetaAdapter {
       out.push(...rows.map((r) => mapInsightRow(r, this.cfg)));
     }
     return out;
+  }
+
+  /** One row per ad and slice over the whole range, for every ad of the account in one paged call. */
+  async fetchBreakdown(accountId: string, dim: BreakdownDim, from: string, to: string): Promise<BreakdownRow[]> {
+    const fields = BREAKDOWN_FIELDS[dim];
+    const rows = await this.getAll<MetaInsightRow>(`${actId(accountId.replace(/^meta:/, ""))}/insights`, {
+      level: "ad", fields: "ad_id,impressions,spend,inline_link_clicks,actions", breakdowns: fields.join(","), limit: "500",
+      time_range: JSON.stringify({ since: from, until: to }),
+    });
+    return rows.map((r) => {
+      const values = fields.map((f) => (r as unknown as Record<string, string | undefined>)[f] ?? "unknown");
+      return {
+        adId: `meta:${r.ad_id}`, dim, key: dim === "hour" ? values[0].slice(0, 2) : values.join("|"),
+        impressions: num(r.impressions) ?? 0, spend: num(r.spend) ?? 0, clicks: num(r.inline_link_clicks) ?? 0,
+        plays: pickAction(r.actions, ["video_view"]) ?? 0, leads: pickAction(r.actions, this.cfg.leadActions) ?? 0,
+        purchases: pickAction(r.actions, this.cfg.conversionActions) ?? 0,
+      };
+    });
+  }
+
+  /** Copy, objective, preview link and picture of the given ads, plus reach, watch time and play curve over the range. */
+  async fetchAdDetails(accountId: string, adIds: string[], from: string, to: string): Promise<AdDetail[]> {
+    const insights = await this.getAll<MetaWatchRow>(`${actId(accountId.replace(/^meta:/, ""))}/insights`, {
+      level: "ad", fields: "ad_id,reach,frequency,video_avg_time_watched_actions,video_play_curve_actions", limit: "200",
+      time_range: JSON.stringify({ since: from, until: to }),
+    });
+    const watch = new Map(insights.map((r) => [r.ad_id, r]));
+    const rows: Record<string, MetaDetailRow> = {};
+    for (let i = 0; i < adIds.length; i += 50) Object.assign(rows, await this.readAds(adIds.slice(i, i + 50).map((id) => id.replace(/^meta:/, ""))));
+    return adIds.map((adId) => {
+      const id = adId.replace(/^meta:/, "");
+      return { ...mapDetailRow(adId, rows[id]), ...mapWatchRow(watch.get(id)), window: { from, to } };
+    });
+  }
+  /** Meta refuses a whole batch when one id in it can't be read; halving the batch finds the others. */
+  private async readAds(ids: string[]): Promise<Record<string, MetaDetailRow>> {
+    if (!ids.length) return {};
+    try { return await this.get<Record<string, MetaDetailRow>>("", { ids: ids.join(","), fields: DETAIL_FIELDS }); }
+    catch (err) {
+      if (!(err instanceof MetaApiError) || err.code !== 100) throw err;
+      if (ids.length === 1) return {};
+      const half = Math.ceil(ids.length / 2);
+      return { ...await this.readAds(ids.slice(0, half)), ...await this.readAds(ids.slice(half)) };
+    }
+  }
+
+  /** Meta's own playable rendering of the ad, for an iframe. A page is waiting for it, so a rate limit fails at once instead of sleeping. */
+  async fetchPreviewUrl(adId: string, format: PreviewFormat): Promise<string | null> {
+    const res = await this.get<{ data?: Array<{ body?: string }> }>(`${adId.replace(/^meta:/, "")}/previews`, { ad_format: PREVIEW_FORMATS[format] }, MAX_RETRIES);
+    const src = res.data?.[0]?.body?.match(/src="([^"]+)"/)?.[1]?.replace(/&amp;/g, "&");
+    return src && /^https:\/\/(www|business)\.facebook\.com\//.test(src) ? src : null;
   }
 
   /** The titles of the ads' uploaded videos (Ads Manager uses the file name). Ads whose video can't be read are left out. */

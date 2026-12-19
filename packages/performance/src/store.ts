@@ -5,6 +5,9 @@ import { REPO_ROOT } from "@ai-ads/core";
 import type { ScoreHistory } from "./changes.js";
 import type { Pattern } from "./patterns.js";
 import type { Suggestion, SuggestionKind, SuggestionStatus } from "./suggest.js";
+import { ENGAGEMENT_ACTIONS } from "./adapters/meta.js";
+import type { AdDetail, BreakdownDim, BreakdownRow, InsightsStatus } from "./insights.js";
+import type { DailyRow } from "./report.js";
 import type { Teardown } from "./teardown.js";
 import type { AdAccount, AdMetricsDaily, AdScore, AdWindowTotals, Platform, PlatformAd, StoredConnection } from "./types.js";
 
@@ -14,12 +17,16 @@ export const PERFORMANCE_DB_PATH = path.join(REPO_ROOT, "data", "agent-queue", "
 const METRIC_COLUMNS = [
   "impressions", "reach", "spend", "clicks", "link_clicks", "video_plays_3s", "video_thruplays",
   "video_p25", "video_p50", "video_p75", "video_p100", "views", "view_rate", "conversions", "conversion_value", "leads",
+  "landing_views", "reactions", "comments", "shares", "saves",
 ] as const;
+/** Columns added after the first release; an existing database fills them once from its stored raw Meta rows. */
+const ADDED_COLUMNS = { landing_views: "landingViews", reactions: "reactions", comments: "comments", shares: "shares", saves: "saves" } as const;
 const METRIC_FIELDS: Record<(typeof METRIC_COLUMNS)[number], keyof AdMetricsDaily> = {
   impressions: "impressions", reach: "reach", spend: "spend", clicks: "clicks", link_clicks: "linkClicks",
   video_plays_3s: "videoPlays3s", video_thruplays: "videoThruplays", video_p25: "videoP25", video_p50: "videoP50",
   video_p75: "videoP75", video_p100: "videoP100", views: "views", view_rate: "viewRate",
   conversions: "conversions", conversion_value: "conversionValue", leads: "leads",
+  ...ADDED_COLUMNS,
 };
 
 export class PerformanceStore {
@@ -49,6 +56,38 @@ export class PerformanceStore {
       CREATE TABLE IF NOT EXISTS perf_connections(id TEXT PRIMARY KEY, platform TEXT NOT NULL, doc TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`);
     // Added after the first release: which connection synced an account.
     try { this.db.exec("ALTER TABLE ad_accounts ADD COLUMN connection_id TEXT"); } catch { /* column exists */ }
+    // Added later: whether an account's scores count leads or purchases.
+    try { this.db.exec("ALTER TABLE ad_scores ADD COLUMN goal TEXT"); } catch { /* column exists */ }
+    this.addMetricColumns();
+    this.db.exec(`CREATE TABLE IF NOT EXISTS ad_breakdowns(account_id TEXT NOT NULL, ad_id TEXT NOT NULL, dim TEXT NOT NULL, key TEXT NOT NULL,
+        doc TEXT NOT NULL, PRIMARY KEY(ad_id, dim, key));
+      CREATE INDEX IF NOT EXISTS ad_breakdowns_scope ON ad_breakdowns(account_id, dim);
+      CREATE TABLE IF NOT EXISTS ad_details(ad_id TEXT PRIMARY KEY, doc TEXT NOT NULL);`);
+  }
+  /** Adds the newer metric columns to an existing database and fills them from the rows already synced, so history shows at once. */
+  private addMetricColumns() {
+    const columns = Object.entries(ADDED_COLUMNS);
+    const missing = () => {
+      const have = new Set(this.db.prepare("PRAGMA table_info(ad_metrics_daily)").all().map((r) => String(r.name)));
+      return columns.filter(([c]) => !have.has(c));
+    };
+    if (!missing().length) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      // Read again inside the lock: another dashboard process may have just added them.
+      const todo = missing();
+      for (const [c] of todo) this.db.exec(`ALTER TABLE ad_metrics_daily ADD COLUMN ${c} REAL`);
+      if (todo.length) {
+        const set = this.db.prepare(`UPDATE ad_metrics_daily SET ${columns.map(([c]) => `${c}=?`).join(", ")} WHERE ad_id=? AND date=?`);
+        for (const r of this.db.prepare(`SELECT ad_id, date, raw FROM ad_metrics_daily WHERE instr(raw, '"ad_id"') > 0 AND ad_id LIKE 'meta:%'`).all()) {
+          let actions: Array<{ action_type: string; value: string }>;
+          try { actions = JSON.parse((JSON.parse(String(r.raw)) as { actions?: string }).actions ?? "[]"); } catch { continue; }
+          // Meta leaves an action out when it is zero.
+          set.run(...columns.map(([, field]) => Number(actions.find((a) => a.action_type === ENGAGEMENT_ACTIONS[field])?.value ?? 0)), String(r.ad_id), String(r.date));
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
   }
   close() { this.db.close(); }
 
@@ -275,7 +314,7 @@ export class PerformanceStore {
     const rows = this.db.prepare(`SELECT a.id ad_id, a.account_id, a.platform,
         SUM(m.impressions) impressions, SUM(m.spend) spend, SUM(m.clicks) clicks, SUM(m.link_clicks) link_clicks,
         SUM(m.video_plays_3s) video_plays_3s, SUM(m.video_thruplays) video_thruplays, SUM(m.video_p25) video_p25, SUM(m.video_p100) video_p100,
-        SUM(m.views) views, SUM(m.conversions) conversions, SUM(m.conversion_value) conversion_value, COUNT(*) n
+        SUM(m.views) views, SUM(m.conversions) conversions, SUM(m.conversion_value) conversion_value, SUM(m.leads) leads, COUNT(*) n
       FROM platform_ads a JOIN ad_metrics_daily m ON m.ad_id=a.id WHERE m.date BETWEEN ? AND ? GROUP BY a.id`)
       .all(from.toISOString().slice(0, 10), until);
     const opt = (v: unknown) => (v === null || v === undefined ? undefined : Number(v));
@@ -283,7 +322,7 @@ export class PerformanceStore {
       adId: String(r.ad_id), accountId: String(r.account_id), platform: r.platform as Platform, days,
       impressions: Number(r.impressions ?? 0), spend: Number(r.spend ?? 0), clicks: Number(r.clicks ?? 0), linkClicks: Number(r.link_clicks ?? 0),
       videoPlays3s: opt(r.video_plays_3s), videoThruplays: opt(r.video_thruplays), videoP25: opt(r.video_p25), videoP100: opt(r.video_p100),
-      views: opt(r.views), conversions: opt(r.conversions), conversionValue: opt(r.conversion_value),
+      views: opt(r.views), conversions: opt(r.conversions), conversionValue: opt(r.conversion_value), leads: opt(r.leads),
     }));
   }
   /** Per ad: the last day with spend (any time) and how many days had spend in the `days`-day window ending at `until`. */
@@ -307,8 +346,10 @@ export class PerformanceStore {
     try { return JSON.parse(raw) as ScoreHistory; } catch { return undefined; }
   }
   setScoreHistory(h: ScoreHistory) { this.setSetting("scoreHistory", JSON.stringify(h)); }
-  latestMetricDate(): string | undefined {
-    const r = this.db.prepare("SELECT MAX(date) d FROM ad_metrics_daily").get();
+  latestMetricDate(accountId?: string): string | undefined {
+    const r = accountId
+      ? this.db.prepare("SELECT MAX(m.date) d FROM ad_metrics_daily m JOIN platform_ads a ON a.id=m.ad_id WHERE a.account_id=?").get(accountId)
+      : this.db.prepare("SELECT MAX(date) d FROM ad_metrics_daily").get();
     return r?.d ? String(r.d) : undefined;
   }
   dailySeries(adId: string, days = 30): Array<{ date: string; impressions?: number; spend?: number; hookRate?: number; ctr?: number }> {
@@ -324,15 +365,70 @@ export class PerformanceStore {
       });
   }
 
+  /** Daily rows in the dashboard's shape, oldest first: every ad's, or one ad's. */
+  dailyRows(adId?: string): DailyRow[] {
+    const opt = (v: unknown) => (v === null || v === undefined ? undefined : Number(v));
+    const rows = this.db.prepare(`SELECT m.ad_id, m.date, ${METRIC_COLUMNS.map((c) => `m.${c}`).join(", ")}, a.platform, COALESCE(instr(m.raw, '"ad_id"'), 0) > 0 api
+      FROM ad_metrics_daily m JOIN platform_ads a ON a.id=m.ad_id ${adId ? "WHERE m.ad_id=?" : ""} ORDER BY m.date`).all(...(adId ? [adId] : []));
+    return rows.map((r) => {
+      const google = r.platform === "google";
+      return {
+        adId: String(r.ad_id), date: String(r.date), spend: Number(r.spend ?? 0), impressions: Number(r.impressions ?? 0),
+        // A Meta API row without link clicks had none; only a file without that column falls back to all clicks.
+        clicks: opt(r.link_clicks) ?? (r.api && !google ? 0 : opt(r.clicks)),
+        plays: opt(google ? r.views : r.video_plays_3s),
+        holdNum: opt(google ? r.video_p100 : r.video_thruplays), holdDen: opt(google ? r.video_p25 : r.video_plays_3s),
+        p25: opt(r.video_p25), p50: opt(r.video_p50), p75: opt(r.video_p75), p100: opt(r.video_p100),
+        landingViews: opt(r.landing_views), leads: opt(r.leads), purchases: opt(r.conversions), value: opt(r.conversion_value),
+        reactions: opt(r.reactions), comments: opt(r.comments), shares: opt(r.shares), saves: opt(r.saves),
+      };
+    });
+  }
+  adsWithMetrics(accountId: string, from: string, to: string): string[] {
+    return this.db.prepare(`SELECT DISTINCT m.ad_id id FROM ad_metrics_daily m JOIN platform_ads a ON a.id=m.ad_id
+      WHERE a.account_id=? AND m.date BETWEEN ? AND ? ORDER BY 1`).all(accountId, from, to).map((r) => String(r.id));
+  }
+  /** Swaps one account's slices of one dimension. Only called with a complete answer, so a failed fetch keeps the old ones. */
+  replaceBreakdown(accountId: string, dim: BreakdownDim, rows: BreakdownRow[]) {
+    const stmt = this.db.prepare("INSERT OR REPLACE INTO ad_breakdowns(account_id,ad_id,dim,key,doc) VALUES(?,?,?,?,?)");
+    this.db.exec("BEGIN");
+    try {
+      this.db.prepare("DELETE FROM ad_breakdowns WHERE account_id=? AND dim=?").run(accountId, dim);
+      for (const { adId, dim: d, key, ...totals } of rows) stmt.run(accountId, adId, d, key, JSON.stringify(totals));
+      this.db.exec("COMMIT");
+    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+  }
+  breakdowns(scope: { adId?: string; accountId?: string } = {}): BreakdownRow[] {
+    const where = scope.adId ? { sql: "WHERE ad_id=?", args: [scope.adId] } : scope.accountId ? { sql: "WHERE account_id=?", args: [scope.accountId] } : { sql: "", args: [] as string[] };
+    return this.db.prepare(`SELECT ad_id, dim, key, doc FROM ad_breakdowns ${where.sql}`).all(...where.args)
+      .map((r) => ({ adId: String(r.ad_id), dim: r.dim as BreakdownDim, key: String(r.key), ...JSON.parse(String(r.doc)) }));
+  }
+  saveAdDetails(details: AdDetail[]) {
+    const stmt = this.db.prepare("INSERT INTO ad_details(ad_id,doc) VALUES(?,?) ON CONFLICT(ad_id) DO UPDATE SET doc=excluded.doc");
+    for (const d of details) stmt.run(d.adId, JSON.stringify(d));
+  }
+  /** Adds campaign and ad set names the ad list did not have; known names stay. */
+  fillCampaigns(details: AdDetail[]) {
+    const stmt = this.db.prepare("UPDATE platform_ads SET campaign_name=COALESCE(campaign_name,?), adset_name=COALESCE(adset_name,?) WHERE id=?");
+    for (const d of details) if (d.campaignName || d.adsetName) stmt.run(d.campaignName ?? null, d.adsetName ?? null, d.adId);
+  }
+  adDetails(): Map<string, AdDetail> {
+    return new Map(this.db.prepare("SELECT ad_id, doc FROM ad_details").all().map((r) => [String(r.ad_id), JSON.parse(String(r.doc)) as AdDetail]));
+  }
+  /** Per account: when breakdowns and ad details were last refreshed, the range they cover, and what failed. */
+  insightsStatus(): Record<string, InsightsStatus> {
+    try { return JSON.parse(this.setting("insightsStatus", "{}")) as Record<string, InsightsStatus>; } catch { return {}; }
+  }
+
   replaceScores(scores: AdScore[]) {
-    const stmt = this.db.prepare(`INSERT OR REPLACE INTO ad_scores(ad_id,window_days,impressions,spend,hook_rate,hold_rate,ctr,cpc,cpa,roas,completion_rate,score,percentile,is_winner,is_loser,is_fatigued,confidence,computed_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const stmt = this.db.prepare(`INSERT OR REPLACE INTO ad_scores(ad_id,window_days,impressions,spend,hook_rate,hold_rate,ctr,cpc,cpa,roas,completion_rate,score,percentile,is_winner,is_loser,is_fatigued,confidence,computed_at,goal)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     this.db.exec("BEGIN");
     try {
       this.db.exec("DELETE FROM ad_scores");
       for (const s of scores) {
         stmt.run(s.adId, s.windowDays, s.impressions, s.spend, s.hookRate ?? null, s.holdRate ?? null, s.ctr ?? null, s.cpc ?? null, s.cpa ?? null,
-          s.roas ?? null, s.completionRate ?? null, s.score, s.percentile, s.isWinner ? 1 : 0, s.isLoser ? 1 : 0, s.isFatigued ? 1 : 0, s.confidence, s.computedAt);
+          s.roas ?? null, s.completionRate ?? null, s.score, s.percentile, s.isWinner ? 1 : 0, s.isLoser ? 1 : 0, s.isFatigued ? 1 : 0, s.confidence, s.computedAt, s.goal ?? null);
       }
       this.db.exec("COMMIT");
     } catch (e) { this.db.exec("ROLLBACK"); throw e; }
@@ -344,6 +440,7 @@ export class PerformanceStore {
       hookRate: opt(r.hook_rate), holdRate: opt(r.hold_rate), ctr: opt(r.ctr), cpc: opt(r.cpc), cpa: opt(r.cpa), roas: opt(r.roas),
       completionRate: opt(r.completion_rate), score: Number(r.score), percentile: Number(r.percentile),
       isWinner: !!r.is_winner, isLoser: !!r.is_loser, isFatigued: !!r.is_fatigued, confidence: r.confidence as AdScore["confidence"], computedAt: String(r.computed_at),
+      goal: r.goal === "leads" || r.goal === "purchases" ? r.goal : undefined,
     }));
   }
 

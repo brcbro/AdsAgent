@@ -17,3 +17,7 @@ export * from "./diagnose.js";
 export * from "./changes.js";
 export * from "./today.js";
 export * from "./ask.js";
+export * from "./metrics.js";
+export * from "./creative-name.js";
+export * from "./insights.js";
+export * from "./report.js";

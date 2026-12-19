@@ -7,7 +7,10 @@ import { cn } from "@/lib/format";
 import type { AdDiagnosis, DiagnosisFix, FunnelStage, LeaderboardRow } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 
-const STAGE_LABEL: Record<FunnelStage, string> = { hook: "Hook", hold: "Hold", ctr: "CTR", cpa: "CPA" };
+const STAGE_LABEL: Record<FunnelStage, string> = { hook: "Hook", hold: "Hold", ctr: "CTR", cpa: "Cost per result" };
+const stageLabel = (stage: FunnelStage, goal?: "leads" | "purchases") => (stage !== "cpa" ? STAGE_LABEL[stage] : goal === "leads" ? "Cost per lead" : "Cost per purchase");
+/** "CPA" in the server's sentences always means purchases; a cost per lead is written out. */
+export const plainCpa = (text: string) => text.replace(/\bCPA\b/g, "cost per purchase");
 const STAGE_HINT: Record<FunnelStage, string> = {
   hook: "Do the first 3 seconds stop the scroll?", hold: "Do they keep watching?", ctr: "Do they click?", cpa: "Do clicks turn into conversions?",
 };
@@ -33,7 +36,7 @@ export function DiagnosisLine({ d }: { d: AdDiagnosis }) {
   return (
     <p className="mt-1 flex items-start gap-1.5 text-xs text-fg-secondary" data-testid="perf-diagnosis" data-verdict={d.verdict}>
       <Icon aria-hidden className={cn("mt-px size-3.5 shrink-0", diagnosisTone(d))} />
-      <span className="line-clamp-2" title={d.summary}>{d.summary}</span>
+      <span className="line-clamp-2" title={plainCpa(d.summary)}>{plainCpa(d.summary)}</span>
     </p>
   );
 }
@@ -61,10 +64,10 @@ export function DiagnosisPanel({ row }: { row: LeaderboardRow }) {
     <div data-testid="perf-diagnosis-panel">
       <h3 className="mb-2 text-xs font-semibold tracking-wide text-fg-muted uppercase">Diagnosis</h3>
       <div className="rounded-lg border border-line p-3">
-        <p className="text-sm font-medium text-fg">{d.summary}</p>
+        <p className="text-sm font-medium text-fg">{plainCpa(d.summary)}</p>
         {d.verdict !== "needs_data" && d.verdict !== "no_baseline" && (
           <ol className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Funnel against the account average">
-            {d.stages.map((s) => <StageCell key={s.stage} s={s} bottleneck={s.stage === d.weakStage} />)}
+            {d.stages.map((s) => <StageCell key={s.stage} s={s} goal={d.goal} bottleneck={s.stage === d.weakStage} />)}
           </ol>
         )}
         {(fixes.length > 0 || (row.ad.projectId && (d.fix === "new_hook" || d.fix === "new_cta" || d.fix === "pacing"))) && (
@@ -92,12 +95,12 @@ export function DiagnosisPanel({ row }: { row: LeaderboardRow }) {
   );
 }
 
-function StageCell({ s, bottleneck }: { s: AdDiagnosis["stages"][number]; bottleneck: boolean }) {
+function StageCell({ s, goal, bottleneck }: { s: AdDiagnosis["stages"][number]; goal?: "leads" | "purchases"; bottleneck: boolean }) {
   const width = s.ratio === undefined ? 0 : Math.min(100, (s.ratio / 2) * 100);
   return (
     <li className={cn("rounded-md border p-2", bottleneck ? "border-warning bg-warning-subtle" : "border-line bg-subtle")} title={STAGE_HINT[s.stage]} data-stage={s.stage} data-level={s.level}>
       <div className="flex items-baseline justify-between gap-1">
-        <span className="text-[11px] font-medium text-fg-muted uppercase">{STAGE_LABEL[s.stage]}</span>
+        <span className="text-[11px] font-medium text-fg-muted uppercase">{stageLabel(s.stage, goal)}</span>
         <span className={cn("tabular text-[11px] font-semibold", s.level === "strong" ? "text-success" : s.level === "weak" ? "text-warning" : "text-fg-muted")}>
           {s.ratio === undefined ? "n/a" : `${ratio(s.stage === "cpa" ? 1 / s.ratio : s.ratio)} avg`}
         </span>

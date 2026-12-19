@@ -42,7 +42,7 @@ test("a finished video can be imported and opens as an editable project", async 
 
 test("a Meta ad opens in the Studio from its details", async ({ page }) => {
   const api = await mockApi(page);
-  await page.goto("/performance");
+  await page.goto("/performance/ads");
   await page.locator("tbody tr").filter({ hasText: "Meta" }).filter({ hasNot: page.locator("a[href^='/studio/']") }).first().click();
   await page.getByRole("button", { name: "Edit this ad" }).click();
   await expect(page).toHaveURL(/\/studio\/proj_ready/);

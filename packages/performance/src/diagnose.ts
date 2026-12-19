@@ -1,3 +1,4 @@
+import { costName, type Goal } from "./metrics.js";
 import type { Teardown } from "./teardown.js";
 import { DEFAULT_THRESHOLDS, type AdScore, type PlatformAd, type ScoreThresholds } from "./types.js";
 
@@ -29,6 +30,8 @@ export interface AdDiagnosis {
   verdict: DiagnosisVerdict;
   fix: DiagnosisFix;
   stages: StageReading[];
+  /** What the last stage is the cost of; absent means purchases. */
+  goal?: Goal;
   weakStage?: FunnelStage;
   strongStages: FunnelStage[];
   /** One plain sentence for the leaderboard row. */
@@ -50,8 +53,8 @@ const valueOf = (s: AdScore, stage: FunnelStage) => (stage === "hook" ? s.hookRa
 const empty = (): Record<FunnelStage, number> => ({ hook: 0, hold: 0, ctr: 0, cpa: 0 });
 const fmtRatio = (r: number) => `${r >= 10 ? Math.round(r) : r.toFixed(1)}×`;
 /** "Strong hook (2.1× avg)", "High CPA (2.0× avg)": CPA is lower-is-better, so it is named by its raw ratio, not the inverted one. */
-function phrase(r: StageReading, good: boolean): string {
-  if (r.stage === "cpa") return `${good ? "Low" : "High"} CPA (${fmtRatio(1 / r.ratio!)} avg)`;
+function phrase(r: StageReading, good: boolean, goal: Goal | undefined): string {
+  if (r.stage === "cpa") return `${good ? "Low" : "High"} ${costName(goal)} (${fmtRatio(1 / r.ratio!)} avg)`;
   return `${good ? "Strong" : "Weak"} ${STAGE_LABEL[r.stage]} (${fmtRatio(r.ratio!)} avg)`;
 }
 const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
@@ -99,6 +102,9 @@ const VERDICT_FOR: Record<FunnelStage, { verdict: DiagnosisVerdict; fix: Diagnos
 };
 
 export function diagnoseAd(s: AdScore, baseline: AccountBaseline | undefined, th: ScoreThresholds = DEFAULT_THRESHOLDS): AdDiagnosis {
+  return { ...readDiagnosis(s, baseline, th), ...(s.goal ? { goal: s.goal } : {}) };
+}
+function readDiagnosis(s: AdScore, baseline: AccountBaseline | undefined, th: ScoreThresholds): AdDiagnosis {
   const stages = readStages(s, baseline);
   if (s.confidence === "low") {
     const needs = { impressions: Math.max(0, th.mediumImpressions - s.impressions), spend: Math.max(0, Math.ceil(th.mediumSpend - s.spend)) };
@@ -112,7 +118,7 @@ export function diagnoseAd(s: AdScore, baseline: AccountBaseline | undefined, th
     return { verdict: "no_baseline", fix: "wait", stages, strongStages, summary: "Not enough other ads in this account to compare against yet." };
   }
   const best = [...strong].sort((a, b) => b.ratio! - a.ratio!)[0];
-  const strongPart = best ? phrase(best, true) : "";
+  const strongPart = best ? phrase(best, true, s.goal) : "";
 
   if (s.isFatigued) {
     return { verdict: "fatigued", fix: "new_hook", stages, strongStages,
@@ -123,12 +129,12 @@ export function diagnoseAd(s: AdScore, baseline: AccountBaseline | undefined, th
     const v = VERDICT_FOR[weak.stage];
     // A strong stage upstream of the bottleneck is the useful contrast ("the opening works, the CTA doesn't").
     const upstream = strong.filter((r) => STAGES.indexOf(r.stage) < STAGES.indexOf(weak.stage)).sort((a, b) => b.ratio! - a.ratio!)[0];
-    const weakPart = phrase(weak, false);
+    const weakPart = phrase(weak, false, s.goal);
     return { verdict: v.verdict, fix: v.fix, stages, weakStage: weak.stage, strongStages,
-      summary: `${upstream ? `${phrase(upstream, true)}, ${lower(weakPart)}` : weakPart} → ${v.advice}.` };
+      summary: `${upstream ? `${phrase(upstream, true, s.goal)}, ${lower(weakPart)}` : weakPart} → ${v.advice}.` };
   }
   if (strong.length || s.isWinner) {
-    const list = strong.map((r) => phrase(r, true));
+    const list = strong.map((r) => phrase(r, true, s.goal));
     return { verdict: "strong", fix: "clone", stages, strongStages,
       summary: `${list.length ? list.join(", ") : "Top of its account"} with no weak stage → scale it and brief more ads like it.` };
   }
@@ -167,7 +173,7 @@ export function briefFromAd(input: { ad: PlatformAd; score: AdScore; diagnosis: 
   const vs = (r?: StageReading) => (r?.baseline !== undefined ? ` (Konto-Schnitt ${pct(r.baseline)})` : "");
   const lines = [
     `Vorlage: „${clip(ad.name, 120)}“${score.isWinner ? " – ein Gewinner" : ""}.`,
-    `Zahlen (30 Tage): Hook-Rate ${pct(score.hookRate)}${vs(hook)} · CTR ${pct(score.ctr)}${vs(ctr)}${score.cpa !== undefined ? ` · CPA €${score.cpa.toFixed(2)}` : ""}.`,
+    `Zahlen (30 Tage): Hook-Rate ${pct(score.hookRate)}${vs(hook)} · CTR ${pct(score.ctr)}${vs(ctr)}${score.cpa !== undefined ? ` · ${score.goal === "leads" ? "Kosten pro Lead" : "CPA"} €${score.cpa.toFixed(2)}` : ""}.`,
     `Diagnose: ${diagnosis.summary}`,
     TASK[fix],
   ];

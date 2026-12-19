@@ -61,7 +61,7 @@ export function App() {
             <Route path="/library" element={<Navigate to="/library/broll" replace />} />
             <Route path="/library/:tab" element={<LibraryPage />} />
             <Route path="/autopilot" element={<AutopilotPage />} />
-            <Route path="/performance" element={<PerformancePage />} />
+            <Route path="/performance/*" element={<PerformancePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={
               <EmptyState
