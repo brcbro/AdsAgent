@@ -1,3 +1,4 @@
+import { costName, type Goal } from "./metrics.js";
 import type { Pattern } from "./patterns.js";
 import type { winningHooks } from "./patterns.js";
 import type { Teardown } from "./teardown.js";
@@ -28,7 +29,7 @@ export interface Suggestion {
   createdAt: string;
   /** Set on accept: when, and the cited ad's KPIs at that moment. */
   acceptedAt?: string;
-  snapshot?: { at: string; percentile?: number; hookRate?: number; ctr?: number; cpa?: number; spend?: number };
+  snapshot?: { at: string; percentile?: number; hookRate?: number; ctr?: number; cpa?: number; spend?: number; goal?: Goal };
   /** What happened after acceptance; recomputed on every rescore. */
   outcome?: { status: "pending" | "improved" | "flat" | "worse" | "won" | "mixed" | "lost"; summary: string; measuredAt: string; adIds: string[] };
 }
@@ -60,7 +61,7 @@ export function accountSuggestions(scores: AdScore[], ads: PlatformAd[], opts: {
     const vs = (s: AdScore) => [
       s.hookRate !== undefined && hookMean !== undefined ? `hook rate ${pct(s.hookRate)} vs ${pct(hookMean)}` : undefined,
       s.ctr !== undefined && ctrMean !== undefined ? `CTR ${pct(s.ctr)} vs ${pct(ctrMean)}` : undefined,
-      s.cpa !== undefined && cpaMean !== undefined ? `CPA ${eur(s.cpa, 2)} vs ${eur(cpaMean, 2)}` : undefined,
+      s.cpa !== undefined && cpaMean !== undefined ? `${costName(s.goal)} ${eur(s.cpa, 2)} vs ${eur(cpaMean, 2)}` : undefined,
     ].filter(Boolean).join(" · ");
     for (const s of group) {
       const ad = adById.get(s.adId);

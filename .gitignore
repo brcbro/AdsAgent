@@ -19,6 +19,7 @@ data/performance/inbox/*.csv
 data/performance/inbox/*.tsv
 
 !data/performance/samples/*.csv
+data/performance/thumbs/
 data/performance/competitors/*
 !data/performance/competitors/README.md
 data/performance/creatives/*

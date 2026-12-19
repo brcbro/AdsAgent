@@ -1,3 +1,4 @@
+import type { Goal } from "./metrics.js";
 import {
   type AdScore, type AdWindowTotals, type Confidence, DEFAULT_THRESHOLDS, DEFAULT_WEIGHTS,
   type ScoreThresholds, type ScoreWeights,
@@ -23,7 +24,11 @@ export interface RawKpis {
 const ratio = (num: number | undefined, den: number | undefined): number | undefined =>
   num === undefined || den === undefined || den <= 0 ? undefined : num / den;
 
-export function kpis(t: AdWindowTotals): RawKpis {
+/** What counts as a result for an account with this goal. */
+const resultsOf = (t: AdWindowTotals, goal: Goal | undefined) => (goal === "leads" ? t.leads : t.conversions);
+
+export function kpis(t: AdWindowTotals, goal?: Goal): RawKpis {
+  const results = resultsOf(t, goal);
   const clicks = t.linkClicks || t.clicks;
   const hookRate = t.platform === "meta"
     ? ratio(t.videoPlays3s, t.impressions)
@@ -37,7 +42,7 @@ export function kpis(t: AdWindowTotals): RawKpis {
     completionRate: ratio(t.videoP100, t.impressions),
     ctr: ratio(clicks, t.impressions),
     cpc: ratio(t.spend, clicks),
-    cpa: t.conversions && t.conversions > 0 ? t.spend / t.conversions : undefined,
+    cpa: results && results > 0 ? t.spend / results : undefined,
     // No conversion value means value tracking is off (platforms report 0), not a ROAS of 0.
     roas: t.conversionValue && t.conversionValue > 0 && t.spend > 0 ? t.conversionValue / t.spend : undefined,
   };
@@ -76,10 +81,12 @@ export interface ScoreInput {
   recent?: AdWindowTotals[];
   weights?: ScoreWeights;
   thresholds?: ScoreThresholds;
+  /** Account id → what it is judged by; purchases when missing. */
+  goals?: Map<string, Goal>;
   now?: string;
 }
 
-export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, thresholds = DEFAULT_THRESHOLDS, now = new Date().toISOString() }: ScoreInput): AdScore[] {
+export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, thresholds = DEFAULT_THRESHOLDS, goals, now = new Date().toISOString() }: ScoreInput): AdScore[] {
   const groups = new Map<string, AdWindowTotals[]>();
   for (const t of totals) {
     const key = `${t.platform}|${t.accountId}`;
@@ -89,7 +96,8 @@ export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, 
   const out: AdScore[] = [];
 
   for (const group of groups.values()) {
-    const raw = group.map((t) => ({ t, k: kpis(t) }));
+    const goal = goals?.get(group[0].accountId);
+    const raw = group.map((t) => ({ t, k: kpis(t, goal) }));
 
     // Group means of rate KPIs for shrinkage, weighted by impressions.
     const groupMeanOf = (key: keyof RawKpis) => {
@@ -97,25 +105,29 @@ export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, 
       const n = rows.reduce((a, r) => a + r.t.impressions, 0);
       return n > 0 ? rows.reduce((a, r) => a + (r.k[key] as number) * r.t.impressions, 0) / n : undefined;
     };
-    // Conversions and value are shrunk as per-impression rates too, so five lucky purchases don't make a CPA of €5.
-    const perImp = (v: number | undefined, t: AdWindowTotals) => (v === undefined || t.impressions <= 0 ? undefined : v / t.impressions);
-    const groupMeanPerImp = (pick: (t: AdWindowTotals) => number | undefined) => {
+    // Results and value are shrunk too, so five lucky purchases don't make a cost of €5. Per euro, not per impression:
+    // otherwise a small ad with cheap impressions would be credited with results it never had.
+    const perEuro = (v: number | undefined, t: AdWindowTotals) => (v === undefined || t.spend <= 0 ? undefined : v / t.spend);
+    const groupMeanPerEuro = (pick: (t: AdWindowTotals) => number | undefined) => {
       const rows = group.filter((t) => pick(t) !== undefined);
-      const n = rows.reduce((a, t) => a + t.impressions, 0);
+      const n = rows.reduce((a, t) => a + t.spend, 0);
       return n > 0 ? rows.reduce((a, t) => a + (pick(t) as number), 0) / n : undefined;
     };
     const means = {
       hookRate: groupMeanOf("hookRate"), holdRate: groupMeanOf("holdRate"), ctr: groupMeanOf("ctr"),
-      cr: groupMeanPerImp((t) => t.conversions), vpi: groupMeanPerImp((t) => t.conversionValue),
+      rpe: groupMeanPerEuro((t) => resultsOf(t, goal)), vpe: groupMeanPerEuro((t) => t.conversionValue),
     };
     // The prior is at least the configured floor and at least the group's median volume, so an account that
     // normally runs ads to 40k impressions treats a 1,200-impression sample as the small sample it is.
     const sortedImp = group.map((t) => t.impressions).sort((a, b) => a - b);
     const median = sortedImp.length ? sortedImp[Math.floor(sortedImp.length / 2)] : 0;
     const prior = Math.max(thresholds.shrinkageImpressions, median);
+    // The same prior in money: what that many impressions cost in this account.
+    const groupImpressions = group.reduce((a, t) => a + t.impressions, 0);
+    const spendPrior = groupImpressions > 0 ? (prior * group.reduce((a, t) => a + t.spend, 0)) / groupImpressions : 0;
     const adjusted = raw.map(({ t, k }) => {
-      const cr = shrink(perImp(t.conversions, t), t.impressions, means.cr, prior);
-      const vpi = shrink(perImp(t.conversionValue, t), t.impressions, means.vpi, prior);
+      const rpe = shrink(perEuro(resultsOf(t, goal), t), t.spend, means.rpe, spendPrior);
+      const vpe = shrink(perEuro(t.conversionValue, t), t.spend, means.vpe, spendPrior);
       return {
         t,
         k: {
@@ -123,8 +135,8 @@ export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, 
           hookRate: shrink(k.hookRate, t.impressions, means.hookRate, prior),
           holdRate: shrink(k.holdRate, t.videoPlays3s ?? t.views ?? t.impressions, means.holdRate, prior),
           ctr: shrink(k.ctr, t.impressions, means.ctr, prior),
-          cpa: cr && cr > 0 && t.spend > 0 ? t.spend / (cr * t.impressions) : undefined,
-          roas: vpi !== undefined && means.vpi !== undefined && means.vpi > 0 && t.spend > 0 ? (vpi * t.impressions) / t.spend : undefined,
+          cpa: rpe && rpe > 0 ? 1 / rpe : undefined,
+          roas: vpe !== undefined && means.vpe !== undefined && means.vpe > 0 ? vpe : undefined,
         },
       };
     });
@@ -133,6 +145,8 @@ export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, 
     const z = new Map<Metric, Map<string, number>>();
     const available: Metric[] = [];
     for (const metric of Object.keys(weights) as Metric[]) {
+      // A few chance purchases behind a lead campaign say nothing about its ads.
+      if (metric === "roas" && goal === "leads") continue;
       const key = METRIC_KEY[metric];
       const values = adjusted.filter((r) => r.k[key] !== undefined).map((r) => ({ id: r.t.adId, v: r.k[key] as number }));
       if (values.length < 2) continue;
@@ -183,7 +197,7 @@ export function computeScores({ totals, recent = [], weights = DEFAULT_WEIGHTS, 
         impressions: s.t.impressions,
         spend: s.t.spend,
         hookRate: s.k.hookRate, holdRate: s.k.holdRate, ctr: s.k.ctr, cpc: s.k.cpc, cpa: s.k.cpa, roas: s.k.roas,
-        completionRate: s.k.completionRate,
+        completionRate: s.k.completionRate, goal,
         score: Number(s.score.toFixed(4)),
         percentile: Number(percentile.toFixed(3)),
         isWinner,

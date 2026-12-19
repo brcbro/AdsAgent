@@ -71,7 +71,7 @@ export const AskSection = forwardRef<AskHandle, {
       <div className="mt-3 rounded-xl border border-line bg-surface p-4 shadow-xs">
         {focus && (
           <div className="mb-2 flex items-center gap-2 text-xs">
-            <Badge tone="accent" className="max-w-full"><span className="truncate">About: {focus.name}</span></Badge>
+            <Badge tone="accent" className="min-w-0"><span className="truncate">About: {focus.name}</span></Badge>
             <IconButton label="Ask about the whole account" size="icon-sm" onClick={onClearFocus}><X /></IconButton>
           </div>
         )}

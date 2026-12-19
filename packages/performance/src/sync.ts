@@ -17,6 +17,7 @@ export interface AdPlatformAdapter {
   /** File names of the ads' uploaded videos, as far as they can be read. */
   videoTitles?(adIds: string[]): Promise<Map<string, string>>;
 }
+import { accountGoals } from "./report.js";
 import { computeScores } from "./score.js";
 import { evaluateOutcomes } from "./outcomes.js";
 import { accountSuggestions } from "./suggest.js";
@@ -26,6 +27,8 @@ import type { PlatformAd, ScoreThresholds, ScoreWeights } from "./types.js";
 
 export const PERFORMANCE_DIR = path.join(REPO_ROOT, "data", "performance");
 export const INBOX_DIR = path.join(PERFORMANCE_DIR, "inbox");
+/** Ad pictures kept from Meta, whose own links expire. */
+export const THUMBS_DIR = path.join(PERFORMANCE_DIR, "thumbs");
 
 export interface FileReport { file: string; status: "imported" | "unchanged" | "error"; platform?: string; ads?: number; rows?: number; warnings?: string[]; error?: string }
 export interface AccountReport {
@@ -172,7 +175,9 @@ export function syncFrom(to: string, lastSyncAt: string | undefined, refreshDays
 function withExplicitZeroConversions(m: AdMetricsDaily, platform: Platform): AdMetricsDaily {
   return {
     ...m, conversions: m.conversions ?? 0, conversionValue: m.conversionValue ?? 0,
-    ...(platform === "meta" ? { leads: m.leads ?? 0 } : {}),
+    ...(platform === "meta" ? {
+      leads: m.leads ?? 0, landingViews: m.landingViews ?? 0, reactions: m.reactions ?? 0, comments: m.comments ?? 0, shares: m.shares ?? 0, saves: m.saves ?? 0,
+    } : {}),
   };
 }
 
@@ -276,7 +281,7 @@ export function rescore(store: PerformanceStore, opts: SyncOptions = {}): Pick<S
   const now = new Date().toISOString();
   const until = opts.until ?? store.latestMetricDate() ?? now.slice(0, 10);
   const totals = store.windowTotals(30, until);
-  const scores = computeScores({ totals, recent: store.windowTotals(7, until), weights: opts.weights, thresholds: opts.thresholds, now });
+  const scores = computeScores({ totals, recent: store.windowTotals(7, until), weights: opts.weights, thresholds: opts.thresholds, goals: accountGoals(store.dailyRows(), store.ads(), store.adDetails()), now });
   store.replaceScores(scores);
   store.setScoreHistory(rotateHistory(store.scoreHistory(), snapshotScores(scores, totals, until, now)));
   store.replaceSuggestions(accountSuggestions(scores, store.ads(), { now }), { scope: "account" });

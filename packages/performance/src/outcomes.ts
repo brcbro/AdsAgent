@@ -1,3 +1,4 @@
+import { costName, type Goal } from "./metrics.js";
 import type { PerformanceStore } from "./store.js";
 import type { Suggestion } from "./suggest.js";
 import type { AdScore } from "./types.js";
@@ -9,7 +10,7 @@ import type { AdScore } from "./types.js";
  * whether they became winners. The result feeds the KB prompt as a meta-signal.
  */
 
-export interface KpiSnapshot { at: string; percentile?: number; hookRate?: number; ctr?: number; cpa?: number; spend?: number }
+export interface KpiSnapshot { at: string; percentile?: number; hookRate?: number; ctr?: number; cpa?: number; spend?: number; goal?: Goal }
 export type OutcomeStatus = "pending" | "improved" | "flat" | "worse" | "won" | "mixed" | "lost";
 export interface SuggestionOutcome {
   status: OutcomeStatus;
@@ -23,7 +24,7 @@ export interface SuggestionOutcome {
 export interface JobPatternUse { jobId: string; projectId: string; createdAt: string; usedPatternIds: string[] }
 
 export function snapshotFor(score: AdScore | undefined, at: string): KpiSnapshot {
-  return { at, percentile: score?.percentile, hookRate: score?.hookRate, ctr: score?.ctr, cpa: score?.cpa, spend: score?.spend };
+  return { at, percentile: score?.percentile, hookRate: score?.hookRate, ctr: score?.ctr, cpa: score?.cpa, spend: score?.spend, goal: score?.goal };
 }
 
 const pct = (v?: number) => (v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
@@ -50,14 +51,16 @@ export function adOutcome(s: Suggestion, snapshot: KpiSnapshot, current: AdScore
     };
   }
   if (!current) return { status: "pending", summary: "The cited ad has no fresh scores yet.", measuredAt: now, adIds: adId ? [adId] : [] };
-  const hook = rel(current.hookRate, snapshot.hookRate), ctr = rel(current.ctr, snapshot.ctr), cpa = rel(current.cpa, snapshot.cpa);
+  const hook = rel(current.hookRate, snapshot.hookRate), ctr = rel(current.ctr, snapshot.ctr), 
+    // Accepted while the ad was still judged by the other result: its cost can't be compared.
+    cpa = (current.goal ?? "purchases") === (snapshot.goal ?? "purchases") ? rel(current.cpa, snapshot.cpa) : undefined;
   const parts = [hook !== undefined ? `hook ${pct(snapshot.hookRate)} → ${pct(current.hookRate)}` : undefined, ctr !== undefined ? `CTR ${pct(snapshot.ctr)} → ${pct(current.ctr)}` : undefined]
     .filter(Boolean).join(" · ");
   // Scale / refresh / variant: better when hook or CTR rose and CPA did not rise.
   const better = ((hook ?? 0) > 0.05 || (ctr ?? 0) > 0.05) && (cpa === undefined || cpa <= 0.1);
   const worse = (hook ?? 0) < -0.1 || (ctr ?? 0) < -0.1 || (cpa ?? 0) > 0.2;
   const status: OutcomeStatus = better ? "improved" : worse ? "worse" : "flat";
-  return { status, summary: `${parts || "No rate KPIs"}${cpa !== undefined ? ` · CPA ${cpa > 0 ? "+" : ""}${Math.round(cpa * 100)}%` : ""} since ${snapshot.at.slice(0, 10)}`, measuredAt: now, adIds: [adId] };
+  return { status, summary: `${parts || "No rate KPIs"}${cpa !== undefined ? ` · ${costName(current.goal)} ${cpa > 0 ? "+" : ""}${Math.round(cpa * 100)}%` : ""} since ${snapshot.at.slice(0, 10)}`, measuredAt: now, adIds: [adId] };
 }
 
 /** Brief suggestions: did the ads made with this pattern after acceptance win? */

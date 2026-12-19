@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { BellOff, Check, Copy, ExternalLink, FileSearch, Megaphone, Pause, RefreshCw, Scissors, Sparkles, TrendingDown, TrendingUp, Trophy, Wrench, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -8,7 +8,9 @@ import { cn } from "@/lib/format";
 import { keys } from "@/lib/queries";
 import type { ChangeSummary, DiagnosisFix, Suggestion, TodayAction, TodayButton } from "@/lib/types";
 import { Button, IconButton } from "@/components/ui/button";
+import { plainCpa } from "./Diagnosis";
 import { SuggestionCard } from "./SuggestionCard";
+import { useFilters } from "./data";
 
 const KIND_ICON: Record<TodayAction["kind"], LucideIcon> = {
   pause: Pause, scale: TrendingUp, refresh_hook: RefreshCw, fix: Wrench, clone: Trophy, sync: RefreshCw, teardowns: FileSearch,
@@ -30,16 +32,12 @@ const fmtDate = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLoc
  * accepts its suggestion (so the outcome is measured) or snoozes a fix card for a week, then opens
  * the Agent with the brief. Pause and scale stay on the ad platform: the card links there.
  */
-export function TodaySection({ actions, stoppedOn, onSync, onRunTeardowns }: { actions: TodayAction[]; stoppedOn?: string; onSync: () => Promise<void>; onRunTeardowns: () => Promise<void> }) {
-  if (!actions.length && !stoppedOn) return null;
+export function TodaySection({ actions, onSync, onRunTeardowns }: { actions: TodayAction[]; onSync: () => Promise<void>; onRunTeardowns: () => Promise<void> }) {
+  if (!actions.length) return null;
   return (
     <section className="mt-6" data-testid="perf-today">
       <h2 className="text-base font-semibold text-fg">Do this today</h2>
-      {stoppedOn ? (
-        <p className="mt-0.5 text-xs text-fg-muted" data-testid="perf-stopped">
-          <span className="font-medium text-warning">No ad has spent since {fmtDate(stoppedOn)}.</span> The last sync found nothing newer, so nothing needs pausing or scaling; use what won to brief the next ads.
-        </p>
-      ) : <p className="mt-0.5 text-xs text-fg-muted">Ranked by the money at stake. Only ads that are still running get pause, scale or fix cards.</p>}
+      <p className="mt-0.5 text-xs text-fg-muted">Ranked by the money at stake. Only ads that are still running get pause, scale or fix cards.</p>
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         {actions.map((a) => <TodayCard key={a.id} a={a} onSync={onSync} onRunTeardowns={onRunTeardowns} />)}
       </div>
@@ -50,6 +48,7 @@ export function TodaySection({ actions, stoppedOn, onSync, onRunTeardowns }: { a
 function TodayCard({ a, onSync, onRunTeardowns }: { a: TodayAction; onSync: () => Promise<void>; onRunTeardowns: () => Promise<void> }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const { adPath } = useFilters();
   const [busy, setBusy] = useState<string | null>(null);
   const Icon = KIND_ICON[a.kind];
   const refresh = () => client.invalidateQueries({ queryKey: keys.performance });
@@ -107,14 +106,14 @@ function TodayCard({ a, onSync, onRunTeardowns }: { a: TodayAction; onSync: () =
       <span className={cn("mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4", TONE[a.tone])}><Icon aria-hidden /></span>
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
-          <h3 className="min-w-0 text-sm font-semibold break-words text-fg">{a.title}</h3>
+          <h3 className="min-w-0 text-sm font-semibold break-words text-fg">{a.adId ? <Link to={adPath(a.adId)} className="hover:underline">{a.title}</Link> : a.title}</h3>
           <div className="flex shrink-0 items-center gap-1">
             {a.impactLabel && <span className="tabular rounded-md bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">{a.impactLabel}</span>}
             <IconButton label="Hide for 7 days" size="icon-sm" onClick={snooze} disabled={busy !== null} data-testid="today-snooze"><BellOff /></IconButton>
           </div>
         </div>
-        <p className="mt-1 text-sm text-fg-secondary">{a.body}</p>
-        {a.why && <p className="mt-1 text-xs text-fg-muted">{a.why}</p>}
+        <p className="mt-1 text-sm text-fg-secondary">{plainCpa(a.body)}</p>
+        {a.why && <p className="mt-1 text-xs text-fg-muted">{plainCpa(a.why)}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           {button(a.primary, "primary", true)}
           {a.secondary.map((b, i) => button(b, `secondary-${i}`, false))}
@@ -149,7 +148,7 @@ export function ChangesLine({ c, onFilter }: { c: ChangeSummary; onFilter: (f: "
   }
   if (c.cpa) {
     const better = c.cpa.after < c.cpa.before;
-    items.push(<span key="cpa" className="inline-flex items-center gap-1">CPA {eurCost(c.cpa.before)} → <span className={better ? "text-success" : "text-danger"}>{eurCost(c.cpa.after)}</span>{better ? <TrendingDown className="size-3 text-success" /> : <TrendingUp className="size-3 text-danger" />}</span>);
+    items.push(<span key="cpa" className="inline-flex items-center gap-1">{c.goal === "leads" ? "Cost per lead" : "Cost per purchase"} {eurCost(c.cpa.before)} → <span className={better ? "text-success" : "text-danger"}>{eurCost(c.cpa.after)}</span>{better ? <TrendingDown className="size-3 text-success" /> : <TrendingUp className="size-3 text-danger" />}</span>);
   }
   return (
     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted" data-testid="perf-changes">

@@ -1,3 +1,5 @@
+import type { Goal } from "./metrics.js";
+
 export type Platform = "meta" | "google";
 export type Confidence = "low" | "medium" | "high";
 
@@ -57,6 +59,11 @@ export interface AdMetricsDaily {
   conversions?: number;
   conversionValue?: number;
   leads?: number;
+  landingViews?: number;
+  reactions?: number;
+  comments?: number;
+  shares?: number;
+  saves?: number;
   raw?: Record<string, string>;
 }
 
@@ -77,6 +84,7 @@ export interface AdWindowTotals {
   views?: number;
   conversions?: number;
   conversionValue?: number;
+  leads?: number;
 }
 
 export interface ScoreWeights {
@@ -111,9 +119,12 @@ export interface AdScore {
   holdRate?: number;
   ctr?: number;
   cpc?: number;
+  /** Cost per result: per lead or per purchase, see `goal`. */
   cpa?: number;
   roas?: number;
   completionRate?: number;
+  /** The result the account is judged by; absent means purchases. */
+  goal?: Goal;
   score: number;
   percentile: number;
   isWinner: boolean;

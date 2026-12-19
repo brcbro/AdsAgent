@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { performanceReport } from "./mock-performance";
 
 /*
  * In-browser fake of the dashboard API. Every /api request is answered here; anything without a
@@ -315,6 +316,8 @@ export async function mockApi(page: Page) {
       if (job) { job.rejectedAt = new Date().toISOString(); job.rejectionNote = (body as { note: string }).note; }
       return json(job ?? { error: "Not found" }, job ? 200 : 404);
     }
+    const report = performanceReport(path, url.searchParams);
+    if (report) return json(report.body, report.status);
     if (method === "GET" && path === "/api/performance/overview") {
       const ad = (id: string, name: string, projectId?: string) => ({ id, accountId: "meta:1", platform: "meta", externalId: id.split(":")[1], name, campaignName: "Trading DE", projectId, variantKey: projectId ? "h1_c1_9x16" : undefined, firstSeen: "2026-10-01", lastSeen: "2026-10-30" });
       const score = (adId: string, over: Record<string, unknown>) => ({ adId, windowDays: 30, impressions: 40_000, spend: 600, hookRate: 0.25, holdRate: 0.3, ctr: 0.015, cpc: 1, cpa: 30, roas: 2.5, completionRate: 0.1, score: 0, percentile: 0.5, isWinner: false, isLoser: false, isFatigued: false, confidence: "high", computedAt: "2026-10-30T00:00:00Z", ...over });
